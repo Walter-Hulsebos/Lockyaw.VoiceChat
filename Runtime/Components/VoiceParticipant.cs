@@ -85,6 +85,9 @@ namespace Lockyaw.VoiceChat {
         private void Reset() {
             VoiceComponentSetup.RequestParticipantSetup(this);
             CacheReferences();
+            startInputMuted = false;
+            startDeafened = false;
+            localLoopback = false;
             maxFramesPerSecond = 110;
         }
 

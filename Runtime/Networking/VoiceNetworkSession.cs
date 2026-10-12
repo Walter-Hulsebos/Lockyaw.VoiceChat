@@ -13,7 +13,7 @@ using Unity.Netcode.Transports.UTP;
 
 namespace Lockyaw.VoiceChat {
 
-    public sealed class VoiceNetworkSession : IDisposable {
+    public sealed class VoiceNetworkSession : IDisposable, IVoiceFrameSink {
 
         public ulong Epoch => service == null ? 0 : service.Epoch;
         public ulong AuthorityPeerId => authorityPeerId;
@@ -275,6 +275,9 @@ namespace Lockyaw.VoiceChat {
 
         private void ProvideBinding(ulong peerId) {
             if (peerId == networkManager.LocalClientId || !IsConnectedPeer(peerId)) { return; }
+            // An independent connection that is still being set up, such as a Relay allocation, has no address to share yet.
+            // Clients repeat their request until it is ready.
+            if (independentCarrier != null && independentCarrier.State != VoiceTransportState.Ready) { return; }
             byte[] secret = null;
             if (deliveryMode != VoiceDeliveryMode.GameTransport && !bindingSecrets.TryGetValue(peerId, out secret)) {
                 if (bindingSecrets.Count >= options.MaxPeers) { return; }

@@ -477,7 +477,7 @@ MonoBehaviour:
   activationRelease: 0.2
   codecSettings:
     application: 0
-    frameLength: 480
+    frameLength: 240
     bitRate: 32000
     complexity: 3
     expectedPacketLossPercent: 0
@@ -505,7 +505,7 @@ MonoBehaviour:
   minDistance: 1.5
   maxDistance: 25
   localVolume: 1
-  targetBufferMilliseconds: 25
+  targetBufferMilliseconds: 10
   maxBufferMilliseconds: 80
   maxPitchCorrection: 0.03
   pitchCorrectionGain: 0.5

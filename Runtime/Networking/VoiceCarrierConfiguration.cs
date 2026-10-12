@@ -13,10 +13,14 @@ namespace Lockyaw.VoiceChat {
         public readonly ushort RemotePort;
         public bool IsAuthority => LocalPeerId == AuthorityPeerId;
 
-        public VoiceCarrierConfiguration(NetworkManager networkManager, VoiceNetworkOptions options, ulong authorityPeerId, ulong epoch, string remoteAddress, ushort remotePort) {
+        public VoiceCarrierConfiguration(NetworkManager networkManager, VoiceNetworkOptions options, ulong authorityPeerId, ulong epoch, string remoteAddress, ushort remotePort)
+            : this(networkManager, options, networkManager.LocalClientId, authorityPeerId, epoch, remoteAddress, remotePort) { }
+
+        // For carriers that do not need the game connection, such as tests of an independent connection.
+        internal VoiceCarrierConfiguration(NetworkManager networkManager, VoiceNetworkOptions options, ulong localPeerId, ulong authorityPeerId, ulong epoch, string remoteAddress, ushort remotePort) {
             NetworkManager = networkManager;
             Options = options;
-            LocalPeerId = networkManager.LocalClientId;
+            LocalPeerId = localPeerId;
             AuthorityPeerId = authorityPeerId;
             Epoch = epoch;
             RemoteAddress = remoteAddress;

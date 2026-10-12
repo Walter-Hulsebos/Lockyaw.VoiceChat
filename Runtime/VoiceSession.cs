@@ -141,7 +141,14 @@ namespace Lockyaw.VoiceChat {
 
         private void Reset() {
             CacheReferences();
+            deliveryMode = VoiceDeliveryMode.Automatic;
             voicePort = 7778;
+            steamVirtualPort = 37;
+            maxPeers = 128;
+            sendingEnabled = true;
+            receivingEnabled = true;
+            overrideInputDevice = false;
+            inputDevice = VoiceDeviceId.Default;
             listenAddress = "0.0.0.0";
             advertisedAddress = "";
             maximumReorderDelayMilliseconds = 10;

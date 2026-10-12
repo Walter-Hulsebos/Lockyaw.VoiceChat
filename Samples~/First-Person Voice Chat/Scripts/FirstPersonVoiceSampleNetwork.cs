@@ -108,8 +108,18 @@ namespace Lockyaw.VoiceChat.FirstPersonSample {
             if (networkManager == null) {
                 TryGetComponent(out networkManager);
             }
-            if (transport == null) {
-                TryGetComponent(out transport);
+            if (transport == null) { TryGetComponent(out transport); }
+            if (networkManager != null && networkManager.NetworkConfig != null && networkManager.NetworkConfig.NetworkTransport == null) {
+                networkManager.NetworkConfig.NetworkTransport = transport;
+            }
+            if (spawnPoints != null && spawnPoints.Length > 0 || !gameObject.scene.IsValid()) { return; }
+            GameObject[] roots = gameObject.scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++) {
+                if (roots[i].name != "Spawn Points") { continue; }
+                Transform container = roots[i].transform;
+                spawnPoints = new Transform[container.childCount];
+                for (int pointIndex = 0; pointIndex < spawnPoints.Length; pointIndex++) { spawnPoints[pointIndex] = container.GetChild(pointIndex); }
+                break;
             }
         }
 

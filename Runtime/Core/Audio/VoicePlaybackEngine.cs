@@ -58,6 +58,8 @@ namespace Lockyaw.VoiceChat {
         private readonly List<VoiceStreamKey> expiredStreams = new(MAXIMUM_STREAMS);
         private readonly int maximumReorderDelayMilliseconds;
         private readonly int maxConcealedFrames;
+        // Streams idle for longer release their decoder and start fresh.
+        private readonly double streamTimeoutSeconds;
         private ParticipantGain[] gains = Array.Empty<ParticipantGain>();
         private Action wakeHandler;
         private int receivingEnabled = 1;
@@ -68,9 +70,10 @@ namespace Lockyaw.VoiceChat {
         private long decodedStreamCount;
         private long decodedFrames;
 
-        internal VoicePlaybackEngine(int maximumReorderDelayMilliseconds = 10, int maxConcealedFrames = 3) {
+        internal VoicePlaybackEngine(int maximumReorderDelayMilliseconds = 10, int maxConcealedFrames = 3, double streamTimeoutSeconds = 5d) {
             this.maximumReorderDelayMilliseconds = Math.Clamp(maximumReorderDelayMilliseconds, 0, 100);
             this.maxConcealedFrames = Math.Clamp(maxConcealedFrames, 0, 8);
+            this.streamTimeoutSeconds = Math.Max(0d, streamTimeoutSeconds);
         }
 
         public void Dispose() {
@@ -133,7 +136,7 @@ namespace Lockyaw.VoiceChat {
                 long previousDecodedFrames = stream.Value.DecodedFrames;
                 stream.Value.Process(currentTime);
                 Interlocked.Add(ref decodedFrames, stream.Value.DecodedFrames - previousDecodedFrames);
-                if (currentTime - stream.Value.LastReceivedAt > 5d) { expiredStreams.Add(stream.Key); }
+                if (currentTime - stream.Value.LastReceivedAt > streamTimeoutSeconds) { expiredStreams.Add(stream.Key); }
             }
             for (int i = 0; i < outputs.Count; i++) { outputs[i].Process(currentTime); }
             for (int i = 0; i < expiredStreams.Count; i++) {

@@ -12,6 +12,9 @@ namespace Lockyaw.VoiceChat {
         // arrival jitter and a small scheduling reserve.
         internal int TargetSamples => Math.Min(buffer.Capacity, Math.Max(configuration.TargetSamples, CallbackReserveSamples + Volatile.Read(ref packetSamples) + Volatile.Read(ref jitterSamples) + Volatile.Read(ref underrunReserveSamples) + SCHEDULING_RESERVE_SAMPLES));
         internal int CorrectionTargetSamples => TargetSamples + Math.Max(0, CallbackReserveSamples - READ_QUANTUM - 2) / 2;
+        // Playback starts once buffered audio is within half a packet of the target. Audio arrives a packet at a time, so
+        // waiting for the whole target could hold the start for most of another packet; pitch correction recovers the rest.
+        internal int StartSamples => Math.Max(CallbackReserveSamples, TargetSamples - Volatile.Read(ref packetSamples) / 2);
         internal int CallbackReserveSamples => Volatile.Read(ref callbackReserveSamples);
         internal int LastCallbackSamples => Volatile.Read(ref lastCallbackSamples);
         internal int JitterSamples => Volatile.Read(ref jitterSamples);
@@ -92,7 +95,7 @@ namespace Lockyaw.VoiceChat {
             int callbackSamples = destination.Length / channels;
             int sourceSamples = (int)Math.Ceiling(callbackSamples * (double)VoiceEncoderSession.SAMPLE_RATE / sampleRate * (1d + configuration.MaximumPitchCorrection));
             Volatile.Write(ref callbackReserveSamples, sourceSamples + READ_QUANTUM + 2);
-            buffer.SetPrebufferSamples(TargetSamples);
+            buffer.SetPrebufferSamples(StartSamples);
             Volatile.Write(ref lastCallbackSamples, callbackSamples);
             if (!isReady || generation != currentGeneration || outputRate != sampleRate) {
                 readCount = 0;

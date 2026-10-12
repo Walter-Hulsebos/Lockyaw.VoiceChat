@@ -58,6 +58,10 @@ namespace Lockyaw.VoiceChat {
         public VoiceCodecConfiguration ToConfiguration() => new(FrameLength, BitRate, Complexity, ExpectedPacketLossPercent, UseVariableBitRate, UseForwardErrorCorrection, UseDiscontinuousTransmission, Application);
 
         public void Validate() {
+            if (frameLength == 0 && bitRate == 0) {
+                this = Default;
+                return;
+            }
             if (application != VoiceCodecApplication.VoiceOptimized) {
                 application = VoiceCodecApplication.LowDelay;
                 useForwardErrorCorrection = false;

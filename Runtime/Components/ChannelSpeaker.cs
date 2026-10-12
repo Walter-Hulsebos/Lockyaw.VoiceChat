@@ -117,6 +117,7 @@ namespace Lockyaw.VoiceChat {
         }
 
         public override void OnNetworkSpawn() {
+            if (tuner == null) { TryGetComponent(out tuner); }
             RegisterSpeaker();
             if (IsClient && isActiveAndEnabled) { StartPlayback(); }
         }
@@ -152,6 +153,7 @@ namespace Lockyaw.VoiceChat {
             VoiceComponentSetup.RecordConfiguration(this);
             audioSource = playbackSource;
             audioRenderer = playbackRenderer;
+            if (outputMixerGroup == null && audioSource != null) { outputMixerGroup = audioSource.outputAudioMixerGroup; }
             if (!hadSource || Application.isPlaying || resetAudioSource) {
                 VoiceComponentSetup.RecordConfiguration(audioSource);
                 ConfigureAudioSource();

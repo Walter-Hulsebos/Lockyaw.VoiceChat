@@ -5,7 +5,7 @@ using System.Threading;
 
 namespace Lockyaw.VoiceChat {
 
-    public sealed class VoiceTransportService : IDisposable {
+    public sealed class VoiceTransportService : IDisposable, IVoiceFrameSink {
 
         private sealed class ValidationState {
             internal FrameReplayWindow ReplayWindow;

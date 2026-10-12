@@ -45,6 +45,13 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeToolkitSample {
 
         private void Reset() {
             CacheComponentReferences();
+#if UNITY_EDITOR
+            if (speakerTemplate == null) {
+                string scriptPath = UnityEditor.AssetDatabase.GetAssetPath(UnityEditor.MonoScript.FromMonoBehaviour(this));
+                string samplePath = System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(scriptPath)).Replace('\\', '/');
+                speakerTemplate = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>($"{samplePath}/Layout/Speaker Volume Entry.uxml");
+            }
+#endif
             includeLocalSpeaker = false;
             refreshInterval = .25f;
         }
@@ -101,7 +108,8 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeToolkitSample {
         }
 
         private void CacheComponentReferences() {
-            if (networkManager == null) { networkManager = FindFirstObjectByType<NetworkManager>(); }
+            if (networkManager == null) { networkManager = GetComponentInParent<NetworkManager>(true); }
+            if (networkManager == null) { networkManager = FindFirstObjectByType<NetworkManager>(FindObjectsInactive.Include); }
             if (document == null) {
                 TryGetComponent(out document);
             }

@@ -455,7 +455,7 @@ MonoBehaviour:
   maxCapturedSources: 32
   codecSettings:
     application: 0
-    frameLength: 480
+    frameLength: 240
     bitRate: 32000
     complexity: 3
     expectedPacketLossPercent: 0

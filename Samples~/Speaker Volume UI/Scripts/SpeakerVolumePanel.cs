@@ -54,9 +54,7 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeSample {
         }
 
         private void Reset() {
-            rowsParent = transform as RectTransform;
-            rowPrefab = GetComponentInChildren<SpeakerVolumeRow>(true);
-            networkManager = FindFirstObjectByType<NetworkManager>();
+            ResolveReferences();
             includeLocalPlayer = false;
             refreshInterval = .25f;
         }
@@ -88,7 +86,9 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeSample {
             if (rowsParent == null) {
                 rowsParent = transform as RectTransform;
             }
-            if (networkManager == null) { networkManager = FindFirstObjectByType<NetworkManager>(); }
+            if (rowPrefab == null) { rowPrefab = GetComponentInChildren<SpeakerVolumeRow>(true); }
+            if (networkManager == null) { networkManager = GetComponentInParent<NetworkManager>(true); }
+            if (networkManager == null) { networkManager = FindFirstObjectByType<NetworkManager>(FindObjectsInactive.Include); }
         }
 
         private void FindParticipants() {

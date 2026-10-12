@@ -103,7 +103,7 @@ MonoBehaviour:
   maxCapturedSources: 32
   codecSettings:
     application: 0
-    frameLength: 480
+    frameLength: 240
     bitRate: 32000
     complexity: 3
     expectedPacketLossPercent: 0
@@ -133,7 +133,7 @@ MonoBehaviour:
   suppressOriginClient: 1
   maxConcurrentStreams: 8
   receiveTimeout: 0.5
-  targetBufferMilliseconds: 25
+  targetBufferMilliseconds: 10
   maxBufferMilliseconds: 80
 --- !u!1 &1496575583869589999
 GameObject:

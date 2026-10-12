@@ -323,7 +323,7 @@ MonoBehaviour:
   suppressOriginClient: 1
   maxConcurrentStreams: 8
   receiveTimeout: 0.5
-  targetBufferMilliseconds: 25
+  targetBufferMilliseconds: 10
   maxBufferMilliseconds: 80
 --- !u!1 &4286173531181981835
 GameObject:

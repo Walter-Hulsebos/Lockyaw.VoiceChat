@@ -21,6 +21,7 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeSample {
         public SpeakerOutput BoundSpeakerOutput { get; private set; }
 
         private void Awake() {
+            CacheReferences();
             ConfigureVolumeSlider();
             if (volumeSlider != null) {
                 volumeSlider.onValueChanged.AddListener(HandleVolumeChanged);
@@ -35,9 +36,7 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeSample {
         }
 
         private void Reset() {
-            speakerNameText = GetComponentInChildren<Text>(true);
-            volumeSlider = GetComponentInChildren<Slider>(true);
-            speakingIndicator = FindSpeakingIndicator();
+            CacheReferences();
             idleColor = new Color(.25f, .25f, .28f, 1f);
             speakingColor = new Color(.2f, .85f, .4f, 1f);
             ConfigureVolumeSlider();
@@ -116,6 +115,12 @@ namespace Lockyaw.VoiceChat.SpeakerVolumeSample {
             if (speakerNameText != null) {
                 speakerNameText.text = profile.IsValid ? profile.ToString() : GetDisplayName();
             }
+        }
+
+        private void CacheReferences() {
+            if (speakerNameText == null) { speakerNameText = GetComponentInChildren<Text>(true); }
+            if (volumeSlider == null) { volumeSlider = GetComponentInChildren<Slider>(true); }
+            if (speakingIndicator == null) { speakingIndicator = FindSpeakingIndicator(); }
         }
 
         private void ConfigureVolumeSlider() {

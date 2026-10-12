@@ -21,8 +21,8 @@ namespace Lockyaw.VoiceChat.UGUI {
         private bool hasExplicitBinding;
 
         private void Awake() {
+            CacheReferences();
             hasExplicitBinding = microphoneInput != null;
-            CacheDropdown();
         }
 
         private void OnEnable() {
@@ -43,7 +43,8 @@ namespace Lockyaw.VoiceChat.UGUI {
         }
 
         private void Reset() {
-            CacheDropdown();
+            CacheReferences();
+            refreshInterval = 1f;
         }
 
         private void OnValidate() {
@@ -79,6 +80,11 @@ namespace Lockyaw.VoiceChat.UGUI {
             if (microphoneInput == null || !dropdown.interactable || !options.TryGetDeviceId(optionIndex, out VoiceDeviceId deviceId)) { return; }
             microphoneInput.SetInputDevice(deviceId);
             RefreshDevices();
+        }
+
+        private void CacheReferences() {
+            CacheDropdown();
+            if (microphoneInput == null) { microphoneInput = GetComponentInParent<MicrophoneInput>(true); }
         }
 
         private void CacheDropdown() {

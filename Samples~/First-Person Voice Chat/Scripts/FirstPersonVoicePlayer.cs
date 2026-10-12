@@ -83,6 +83,13 @@ namespace Lockyaw.VoiceChat.FirstPersonSample {
 
         private void Reset() {
             CacheComponentReferences();
+#if UNITY_EDITOR
+            if (inputActions == null) {
+                string scriptPath = UnityEditor.AssetDatabase.GetAssetPath(UnityEditor.MonoScript.FromMonoBehaviour(this));
+                string samplePath = System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(scriptPath)).Replace('\\', '/');
+                inputActions = UnityEditor.AssetDatabase.LoadAssetAtPath<InputActionAsset>($"{samplePath}/First Person Voice Input.inputactions");
+            }
+#endif
         }
 
         private void OnValidate() {
@@ -90,6 +97,7 @@ namespace Lockyaw.VoiceChat.FirstPersonSample {
         }
 
         public override void OnNetworkSpawn() {
+            CacheComponentReferences();
             ConfigureLocalControl(IsClient && IsOwner);
         }
 
@@ -182,9 +190,24 @@ namespace Lockyaw.VoiceChat.FirstPersonSample {
             if (characterController == null) {
                 TryGetComponent(out characterController);
             }
-            if (microphoneInput == null) {
-                TryGetComponent(out microphoneInput);
+            if (microphoneInput == null) { TryGetComponent(out microphoneInput); }
+            if (playerCamera == null) { playerCamera = GetComponentInChildren<Camera>(true); }
+            if (audioListener == null && playerCamera != null) { playerCamera.TryGetComponent(out audioListener); }
+            if (cameraPivot == null && playerCamera != null) {
+                Transform cameraParent = playerCamera.transform.parent;
+                cameraPivot = cameraParent == null || cameraParent == transform ? playerCamera.transform : cameraParent;
             }
+            if (playerAnimator == null) { playerAnimator = GetComponentInChildren<Animator>(true); }
+            if (remoteCollision == null) {
+                Collider[] colliders = GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < colliders.Length; i++) {
+                    if (colliders[i] == characterController || colliders[i].isTrigger) { continue; }
+                    remoteCollision = colliders[i];
+                    break;
+                }
+            }
+            if (localHiddenRenderers == null || localHiddenRenderers.Length == 0) { localHiddenRenderers = GetComponentsInChildren<Renderer>(true); }
+            if (inputActions == null && TryGetComponent(out PlayerInput playerInput)) { inputActions = playerInput.actions; }
         }
 
         private void UpdateCursor() {

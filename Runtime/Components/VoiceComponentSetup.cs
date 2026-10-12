@@ -67,7 +67,8 @@ namespace Lockyaw.VoiceChat {
             VoiceAudioRenderer[] renderers = owner.GetComponentsInChildren<VoiceAudioRenderer>(true);
             for (int i = 0; i < renderers.Length; i++) {
                 VoiceAudioRenderer renderer = renderers[i];
-                if (renderer.GetComponentInParent(owner.GetType()) != owner || !renderer.name.StartsWith(childName, System.StringComparison.Ordinal)) { continue; }
+                if (renderer.GetComponentInParent(owner.GetType()) != owner) { continue; }
+                if (renderer.TryGetComponent(out AudioSource assignedSource) && IsPlaybackSourceAssigned(owner, assignedSource)) { continue; }
                 if (!renderer.TryGetComponent(out AudioSource existingSource)) {
                     existingSource = AddComponent<AudioSource>(renderer.gameObject);
                     existingSource.playOnAwake = false;
@@ -75,6 +76,11 @@ namespace Lockyaw.VoiceChat {
                     CompleteConfiguration(existingSource);
                 }
                 return existingSource;
+            }
+
+            if (owner.TryGetComponent(out AudioSource localSource) && localSource.clip == null &&
+                !localSource.TryGetComponent(out WorldAudioSourceTap _) && !IsPlaybackSourceAssigned(owner, localSource)) {
+                return localSource;
             }
 
             RecordConfiguration(owner);
@@ -184,6 +190,18 @@ namespace Lockyaw.VoiceChat {
             finally {
                 configuringObjects.Remove(target);
             }
+        }
+
+        private static bool IsPlaybackSourceAssigned(Component owner, AudioSource source) {
+            SpeakerOutput[] speakers = owner.GetComponentsInParent<SpeakerOutput>(true);
+            for (int i = 0; i < speakers.Length; i++) {
+                if (speakers[i] != owner && speakers[i].AudioSource == source) { return true; }
+            }
+            ChannelSpeaker[] channelSpeakers = owner.GetComponentsInParent<ChannelSpeaker>(true);
+            for (int i = 0; i < channelSpeakers.Length; i++) {
+                if (channelSpeakers[i] != owner && channelSpeakers[i].AudioSource == source) { return true; }
+            }
+            return false;
         }
 
         private static Transform FindPlaybackParent(Component owner) {

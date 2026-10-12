@@ -183,7 +183,7 @@ namespace Lockyaw.VoiceChat {
                 gapStartedAt = GetEarliestPendingReceivedAt();
                 hasGapDeadline = true;
             }
-            if (!CanRelease(currentTime, bufferedSamples, audioCallbackSamples, forceDeadline, missingFrameCount)) {
+            if (!CanRelease(currentTime, bufferedSamples, audioCallbackSamples, forceDeadline, missingFrameCount, pendingFrame.Frame.StartsTalkSpurt)) {
                 return false;
             }
 
@@ -305,11 +305,13 @@ namespace Lockyaw.VoiceChat {
             int bufferedSamples,
             int audioCallbackSamples,
             bool forceDeadline,
-            uint missingFrameCount) {
+            uint missingFrameCount,
+            bool startsTalkSpurt) {
             if (forceDeadline || maximumReorderDelaySeconds <= 0d) { return true; }
 
+            // A new stream waits for frames that may arrive out of order, but a talk spurt has nothing older to wait for.
             if (!hasEmittedFrame) {
-                return currentTime - startupStartedAt >= maximumReorderDelaySeconds;
+                return startsTalkSpurt || currentTime - startupStartedAt >= maximumReorderDelaySeconds;
             }
             if (missingFrameCount == 0) { return true; }
             if (currentTime - gapStartedAt >= maximumReorderDelaySeconds) { return true; }

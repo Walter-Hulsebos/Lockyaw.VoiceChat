@@ -105,9 +105,19 @@ namespace Lockyaw.VoiceChat.BroadcastingSample {
         }
 
         private void CacheComponentReferences() {
-            if (networkManager == null) {
-                TryGetComponent(out networkManager);
+            if (networkManager == null) { networkManager = GetComponentInParent<NetworkManager>(true); }
+            if (announcementButton == null) { announcementButton = GetComponentInChildren<BroadcastButton>(true); }
+            if (announcementButton != null || !gameObject.scene.IsValid()) { return; }
+            GameObject[] roots = gameObject.scene.GetRootGameObjects();
+            BroadcastButton candidate = null;
+            for (int i = 0; i < roots.Length; i++) {
+                BroadcastButton[] buttons = roots[i].GetComponentsInChildren<BroadcastButton>(true);
+                for (int buttonIndex = 0; buttonIndex < buttons.Length; buttonIndex++) {
+                    if (candidate != null) { return; }
+                    candidate = buttons[buttonIndex];
+                }
             }
+            announcementButton = candidate;
         }
 
         private string GetSessionLabel() {

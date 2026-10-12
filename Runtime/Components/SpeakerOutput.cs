@@ -149,6 +149,7 @@ namespace Lockyaw.VoiceChat {
             VoiceComponentSetup.RecordConfiguration(this);
             audioSource = playbackSource;
             audioRenderer = playbackRenderer;
+            if (outputMixerGroup == null && audioSource != null) { outputMixerGroup = audioSource.outputAudioMixerGroup; }
             if (!hadSource || Application.isPlaying || resetAudioSource) {
                 VoiceComponentSetup.RecordConfiguration(audioSource);
                 ConfigureAudioSource();

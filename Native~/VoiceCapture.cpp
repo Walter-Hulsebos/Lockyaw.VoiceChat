@@ -301,6 +301,8 @@ VOICE_EXPORT int voice_capture_start(VoiceCaptureContext* capture, const char* i
     configuration.periodSizeInFrames = capture->periodFrames;
     configuration.performanceProfile = ma_performance_profile_low_latency;
     configuration.wasapi.noAutoConvertSRC = MA_TRUE;
+    // MMCSS Pro Audio scheduling keeps device periods on time while the game loads the CPU.
+    configuration.wasapi.usage = ma_wasapi_usage_pro_audio;
     configuration.dataCallback = HandleCaptureData;
     configuration.notificationCallback = HandleDeviceNotification;
     configuration.pUserData = capture;

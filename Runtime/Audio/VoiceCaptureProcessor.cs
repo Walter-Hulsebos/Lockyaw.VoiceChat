@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using Debug = UnityEngine.Debug;
 
 namespace Lockyaw.VoiceChat {
 
@@ -21,7 +22,7 @@ namespace Lockyaw.VoiceChat {
 
         private readonly IVoiceCaptureSource capture;
         private readonly IVoiceCaptureSignal signal;
-        private readonly VoiceNetworkSession network;
+        private readonly IVoiceFrameSink network;
         private readonly VoiceRouteId routeId;
         private readonly VoiceCodecConfiguration configuration;
         private readonly TransmissionMode transmissionMode;
@@ -33,6 +34,8 @@ namespace Lockyaw.VoiceChat {
         private VoiceCaptureControl control;
         private VoiceEncoderSession encoder;
         private VoiceDeviceId activeDevice;
+        private VoiceDeviceId reportedDevice;
+        private bool hasReportedDevice;
         private VoiceCaptureDiagnostics diagnostics = new();
         private string fault = "";
         private double retryAt;
@@ -56,7 +59,7 @@ namespace Lockyaw.VoiceChat {
         private bool captureStarted;
         private bool wasTransmitting;
 
-        internal VoiceCaptureProcessor(VoiceNetworkSession network, VoiceRouteId routeId, VoiceCodecConfiguration configuration, TransmissionMode transmissionMode, float activationThreshold, float activationRelease, float reconnectInterval, IVoiceCaptureSource capture = null) {
+        internal VoiceCaptureProcessor(IVoiceFrameSink network, VoiceRouteId routeId, VoiceCodecConfiguration configuration, TransmissionMode transmissionMode, float activationThreshold, float activationRelease, float reconnectInterval, IVoiceCaptureSource capture = null) {
             this.capture = capture == null ? new NativeVoiceCapture() : capture;
             signal = this.capture as IVoiceCaptureSignal;
             this.network = network;
@@ -113,6 +116,7 @@ namespace Lockyaw.VoiceChat {
                     }
                     captureStarted = true;
                     StartEncoder();
+                    ReportDevicePeriod();
                     Volatile.Write(ref fault, "");
                     observedDiscontinuities = capture.DiscontinuityCount;
                 }
@@ -183,6 +187,15 @@ namespace Lockyaw.VoiceChat {
             sampleCount = 0;
             sequence = 0;
             wasTransmitting = false;
+        }
+
+        // Logs once per microphone when its device period forces longer frames, so player logs show which hardware adds delay.
+        private void ReportDevicePeriod() {
+            VoiceDeviceId device = capture.Device.Id;
+            if (frameLength == configuration.SamplesPerFrame || hasReportedDevice && reportedDevice == device) { return; }
+            hasReportedDevice = true;
+            reportedDevice = device;
+            Debug.Log($"Voice capture: '{capture.Device.DisplayName}' delivers audio every {signal.DevicePeriodSamples / 48f:0.##} ms, so voice frames are {frameLength / 48} ms instead of {configuration.SamplesPerFrame / 48} ms.");
         }
 
         private int SelectFrameLength() {

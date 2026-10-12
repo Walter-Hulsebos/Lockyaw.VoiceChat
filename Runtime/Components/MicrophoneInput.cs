@@ -20,7 +20,7 @@ namespace Lockyaw.VoiceChat {
         [SerializeField, Range(0f, 2f)] private float activationRelease = .2f;
 
         [Header("Encoding")]
-        [SerializeField] private VoiceCodecSettings codecSettings = default;
+        [SerializeField] private VoiceCodecSettings codecSettings = VoiceCodecSettings.Default;
 
         [Header("Presence")]
         [SerializeField, Range(.05f, .5f)] private float stateUpdateInterval = .1f;

@@ -29,6 +29,7 @@ namespace Lockyaw.VoiceChat {
             mainThreadContext = SynchronizationContext.Current;
             mainThreadId = Thread.CurrentThread.ManagedThreadId;
             messaging.RegisterNamedMessageHandler(MESSAGE_NAME, HandleMessageReceived);
+            GameTransportVoicePump.Add(this);
         }
 
         internal void Pump() {
@@ -58,7 +59,7 @@ namespace Lockyaw.VoiceChat {
         public void Dispose() {
             if (disposed) { return; }
             disposed = true;
-            if (Thread.CurrentThread.ManagedThreadId == mainThreadId || mainThreadContext == null) { messaging.UnregisterNamedMessageHandler(MESSAGE_NAME); }
+            if (Thread.CurrentThread.ManagedThreadId == mainThreadId || mainThreadContext == null) { HandleDisposalRequested(null); }
             else { mainThreadContext.Post(HandleDisposalRequested, null); }
             incoming.Clear();
             outgoing.Clear();
@@ -68,6 +69,7 @@ namespace Lockyaw.VoiceChat {
 
         private void HandleDisposalRequested(object state) {
             messaging.UnregisterNamedMessageHandler(MESSAGE_NAME);
+            GameTransportVoicePump.Remove(this);
         }
 
         private void HandleMessageReceived(ulong senderClientId, FastBufferReader reader) {

@@ -58,6 +58,8 @@ namespace Lockyaw.VoiceChat {
         }
 
         public override void OnNetworkSpawn() {
+            CacheComponentReferences();
+            if (participant != null) { participant.SetConversationGroup(this); }
             membership.OnValueChanged += HandleMembershipChanged;
             if (HasAuthority) {
                 TrySetGroup(startingGroup);

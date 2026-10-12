@@ -71,6 +71,7 @@ namespace Lockyaw.VoiceChat {
 
         private void Awake() {
             CacheComponentReferences();
+            CacheNameResolver();
             CacheDisplayName(profile.Value);
             ResolveConfiguredResolver();
         }
@@ -88,6 +89,7 @@ namespace Lockyaw.VoiceChat {
 
         private void Reset() {
             CacheComponentReferences();
+            CacheNameResolver();
             fallbackDisplayName = "Player";
         }
 
@@ -97,6 +99,9 @@ namespace Lockyaw.VoiceChat {
         }
 
         public override void OnNetworkSpawn() {
+            CacheComponentReferences();
+            CacheNameResolver();
+            if (runtimeResolver == null) { ResolveConfiguredResolver(); }
             RegisterIdentity();
             profile.OnValueChanged += HandleProfileChanged;
             CacheDisplayName(profile.Value);
@@ -200,6 +205,18 @@ namespace Lockyaw.VoiceChat {
             if (participant == null) {
                 TryGetComponent(out participant);
             }
+        }
+
+        private void CacheNameResolver() {
+            if (nameResolver != null) { return; }
+            MonoBehaviour[] candidates = GetComponents<MonoBehaviour>();
+            MonoBehaviour candidate = null;
+            for (int i = 0; i < candidates.Length; i++) {
+                if (!(candidates[i] is ISpeakerNameResolver)) { continue; }
+                if (candidate != null) { return; }
+                candidate = candidates[i];
+            }
+            nameResolver = candidate;
         }
 
         private void CacheDisplayName(SpeakerProfile currentProfile) {

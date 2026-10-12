@@ -33,7 +33,7 @@ namespace Lockyaw.VoiceChat {
         [SerializeField] private bool captureWorldAudio = true;
         [SerializeField, Range(.25f, 5f)] private float sourceRefreshInterval = 1f;
         [SerializeField, Range(1, 128)] private int maxCapturedSources = 32;
-        [SerializeField] private VoiceCodecSettings codecSettings = default;
+        [SerializeField] private VoiceCodecSettings codecSettings = VoiceCodecSettings.Default;
 
         [Header("Relay Validation")]
         [SerializeField, Range(20, 120), Tooltip("Audio the host relays per second, counted in 10 ms frames. 100 is real time at any frame length.")] private int maxFramesPerSecond = 110;
@@ -138,6 +138,7 @@ namespace Lockyaw.VoiceChat {
         }
 
         public override void OnNetworkSpawn() {
+            CacheReferences();
             session = VoiceSession.GetOrCreate(NetworkManager);
             session.OnSendingEnabled.Listen(HandleSendingEnabledChanged);
             RegisterMicrophone();

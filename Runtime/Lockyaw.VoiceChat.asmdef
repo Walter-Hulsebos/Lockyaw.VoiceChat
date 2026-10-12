@@ -4,6 +4,7 @@
   "references": [
     "Lockyaw.VoiceChat.Core",
     "Unity.Netcode.Runtime",
+    "Unity.Networking.Transport",
     "Unity.Collections"
   ],
   "includePlatforms": [],
