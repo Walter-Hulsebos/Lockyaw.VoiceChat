@@ -16,6 +16,7 @@ https://github.com/Walter-Hulsebos/Lockyaw.VoiceChat.git#stable
 7. Wait for Unity to download and import the package.
 
 The package will appear as **Lockyaw Voice Chat** in the Package Manager.
+
 ## First-person sample
 
 In Package Manager, expand **Samples** and import **First-Person Voice Chat**. Accept the dependency installation. The sample uses Input System, Netcode, Unity Transport, and the community Netcode extensions; its materials work with the Built-in Render Pipeline and URP.
