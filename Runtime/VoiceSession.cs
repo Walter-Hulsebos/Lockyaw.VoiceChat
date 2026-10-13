@@ -17,7 +17,7 @@ namespace Lockyaw.VoiceChat {
         [SerializeField] private string listenAddress = "0.0.0.0";
         [SerializeField] private string advertisedAddress = "";
         [SerializeField, Range(1, 65535)] private int voicePort = 7778;
-        [SerializeField, Range(1, 65535)] private int steamVirtualPort = 37;
+        [SerializeField, InspectorName("Steam Voice Channel"), Range(1, 65535)] private int steamVirtualPort = 37;
         [SerializeField, Range(1, 128)] private int maxPeers = 128;
 
         [Header("Local Audio")]
