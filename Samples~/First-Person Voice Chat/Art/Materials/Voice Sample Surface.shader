@@ -5,7 +5,6 @@ Shader "Lockyaw Voice Chat/Sample Surface" {
     SubShader {
         Tags { "RenderType" = "Opaque" }
         Pass {
-            Tags { "LightMode" = "SRPDefaultUnlit" }
             CGPROGRAM
             #pragma vertex Vertex
             #pragma fragment Fragment
