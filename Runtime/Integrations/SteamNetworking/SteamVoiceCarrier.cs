@@ -51,13 +51,11 @@ namespace Lockyaw.VoiceChat {
         private readonly HSteamNetPollGroup pollGroup;
         private readonly HSteamListenSocket listenSocket;
         private HSteamNetConnection authorityConnection;
-        private readonly Callback<SteamNetConnectionStatusChangedCallback_t> connectionCallback;
+        private readonly SteamConnectionCallbacks connectionCallbacks;
         private readonly Dictionary<ulong, Peer> peers = new();
         private readonly Dictionary<ulong, Peer> steamPeers = new();
         private readonly Queue<BindingChange> bindings = new();
-        private readonly Queue<SteamNetConnectionStatusChangedCallback_t> connectionChanges = new();
         private readonly object bindingSynchronization = new();
-        private readonly object connectionSynchronization = new();
         private readonly VoicePacketQueue incoming = new();
         private readonly VoicePacketQueue outgoing = new();
         private readonly byte[] sendBuffer = new byte[VoiceConnectionAuthentication.MAXIMUM_MESSAGE_BYTES];
@@ -76,22 +74,21 @@ namespace Lockyaw.VoiceChat {
             if (BoundPort == 0) { throw new ArgumentException("The voice Steam virtual port must differ from the gameplay port zero."); }
 #if UNITY_SERVER
             AdvertisedAddress = SteamGameServer.GetSteamID().m_SteamID.ToString(CultureInfo.InvariantCulture);
-            connectionCallback = Callback<SteamNetConnectionStatusChangedCallback_t>.CreateGameServer(HandleConnectionChanged);
 #else
             AdvertisedAddress = SteamUser.GetSteamID().m_SteamID.ToString(CultureInfo.InvariantCulture);
-            connectionCallback = Callback<SteamNetConnectionStatusChangedCallback_t>.Create(HandleConnectionChanged);
 #endif
+            connectionCallbacks = new SteamConnectionCallbacks(configuration.Options.MaxPeers * 4);
             try {
                 pollGroup = SteamSockets.CreatePollGroup();
                 if (pollGroup == HSteamNetPollGroup.Invalid) { throw new InvalidOperationException("Steam could not create the voice poll group."); }
                 if (configuration.IsAuthority) {
-                    listenSocket = SteamSockets.CreateListenSocketP2P(BoundPort, 0, Array.Empty<SteamNetworkingConfigValue_t>());
+                    listenSocket = SteamSockets.CreateListenSocketP2P(BoundPort, connectionCallbacks.Options.Length, connectionCallbacks.Options);
                     if (listenSocket == HSteamListenSocket.Invalid) { throw new InvalidOperationException("The Steam voice virtual port could not be opened."); }
                     state = VoiceTransportState.Ready;
                 } else {
                     SteamNetworkingIdentity identity = new();
                     identity.SetSteamID(new CSteamID(ulong.Parse(configuration.RemoteAddress, CultureInfo.InvariantCulture)));
-                    authorityConnection = SteamSockets.ConnectP2P(ref identity, BoundPort, 0, Array.Empty<SteamNetworkingConfigValue_t>());
+                    authorityConnection = SteamSockets.ConnectP2P(ref identity, BoundPort, connectionCallbacks.Options.Length, connectionCallbacks.Options);
                     if (authorityConnection == HSteamNetConnection.Invalid || !SteamSockets.SetConnectionPollGroup(authorityConnection, pollGroup)) {
                         throw new InvalidOperationException("Steam could not connect the voice channel.");
                     }
@@ -139,7 +136,7 @@ namespace Lockyaw.VoiceChat {
                 nextReconnectAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
                 SteamNetworkingIdentity identity = new();
                 identity.SetSteamID(new CSteamID(reconnectingPeer.SteamId));
-                authorityConnection = SteamSockets.ConnectP2P(ref identity, BoundPort, 0, Array.Empty<SteamNetworkingConfigValue_t>());
+                authorityConnection = SteamSockets.ConnectP2P(ref identity, BoundPort, connectionCallbacks.Options.Length, connectionCallbacks.Options);
                 if (authorityConnection != HSteamNetConnection.Invalid && SteamSockets.SetConnectionPollGroup(authorityConnection, pollGroup)) {
                     reconnectingPeer.Connection = authorityConnection;
                     state = VoiceTransportState.Connecting;
@@ -159,7 +156,7 @@ namespace Lockyaw.VoiceChat {
             if (disposed) { return; }
             disposed = true;
             try {
-                if (connectionCallback != null) { connectionCallback.Dispose(); }
+                connectionCallbacks.Dispose();
                 foreach (Peer peer in peers.Values) {
                     peer.Authentication.Dispose();
                     if (peer.Connection != HSteamNetConnection.Invalid) { SteamSockets.CloseConnection(peer.Connection, 0, "Voice session ended", false); }
@@ -181,7 +178,6 @@ namespace Lockyaw.VoiceChat {
                         if (secret != null) { CryptographicOperations.ZeroMemory(secret); }
                     }
                 }
-                lock (connectionSynchronization) { connectionChanges.Clear(); }
                 incoming.Clear();
                 outgoing.Clear();
                 state = VoiceTransportState.Stopped;
@@ -189,15 +185,6 @@ namespace Lockyaw.VoiceChat {
         }
 
         public bool TryReceive(out ulong peerId, out VoicePacket packet) => incoming.TryDequeue(out peerId, out packet);
-
-        private void HandleConnectionChanged(SteamNetConnectionStatusChangedCallback_t e) {
-            if (disposed) { return; }
-            bool belongsToVoice = configuration.IsAuthority ? listenSocket != HSteamListenSocket.Invalid && e.m_info.m_hListenSocket == listenSocket : e.m_hConn == authorityConnection;
-            if (!belongsToVoice) { return; }
-            lock (connectionSynchronization) {
-                if (connectionChanges.Count < configuration.Options.MaxPeers * 4) { connectionChanges.Enqueue(e); }
-            }
-        }
 
         private void ApplyBindings() {
             lock (bindingSynchronization) {
@@ -223,11 +210,11 @@ namespace Lockyaw.VoiceChat {
 
         private void ProcessConnections() {
             for (int i = 0; i < configuration.Options.MaxPeers * 4; i++) {
-                SteamNetConnectionStatusChangedCallback_t change;
-                lock (connectionSynchronization) {
-                    if (connectionChanges.Count == 0) { return; }
-                    change = connectionChanges.Dequeue();
-                }
+                if (!connectionCallbacks.TryDequeue(out SteamNetConnectionStatusChangedCallback_t change)) { return; }
+                bool belongsToVoice = configuration.IsAuthority
+                    ? listenSocket != HSteamListenSocket.Invalid && change.m_info.m_hListenSocket == listenSocket
+                    : change.m_hConn == authorityConnection;
+                if (!belongsToVoice) { continue; }
                 ulong steamId = change.m_info.m_identityRemote.GetSteamID64();
                 if (!steamPeers.TryGetValue(steamId, out Peer peer)) {
                     SteamSockets.CloseConnection(change.m_hConn, 0, "Game session binding required", false);
@@ -246,6 +233,7 @@ namespace Lockyaw.VoiceChat {
                 } else if (change.m_info.m_eState == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer ||
                            change.m_info.m_eState == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally) {
                     SteamSockets.CloseConnection(change.m_hConn, 0, "Voice channel closed", false);
+                    if (peer.Connection != change.m_hConn) { continue; }
                     peer.Connection = HSteamNetConnection.Invalid;
                     peer.IsBound = false;
                     if (!configuration.IsAuthority) { state = VoiceTransportState.ConnectionLost; }
