@@ -69,7 +69,7 @@ namespace Lockyaw.VoiceChat.Editor {
             BuildPendingDependencyList(configuration.SharedPackageDependencies, sampleEntry.PackageDependencies);
             if (pendingDependencies.Count == 0) { return; }
 
-            packageListRequest = Client.List(true);
+            packageListRequest = Client.List(true, true);
             EditorApplication.update += WaitForPackageList;
         }
 
@@ -216,6 +216,8 @@ namespace Lockyaw.VoiceChat.Editor {
         }
 
         private static bool ConfirmPackageInstallation() {
+            if (Application.isBatchMode) { return true; }
+
             string[] packageNames = new string[pendingDependencies.Count];
             for (int i = 0; i < pendingDependencies.Count; i++) {
                 packageNames[i] = pendingDependencies[i].Name;

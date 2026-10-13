@@ -8,9 +8,6 @@
           "Name": "com.unity.inputsystem"
         },
         {
-          "Name": "com.unity.render-pipelines.universal"
-        },
-        {
           "Name": "com.unity.modules.animation"
         },
         {
@@ -44,7 +41,7 @@
       ]
     },
     {
-      "DisplayName": "Speaker Volume UI",
+      "DisplayName": "Speaker Volume uGUI",
       "PackageDependencies": [
         {
           "Name": "com.unity.ugui"
