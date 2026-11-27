@@ -33,7 +33,7 @@ cmake -S . -B "$HOME/voice-capture-build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$HOME/voice-capture-build" --config Release
 ```
 
-Copy `libLockyawVoiceCapture.so` to `Runtime/Plugins/Linux/x86_64`. Set its Unity PluginImporter to Linux Editor/Linux x86_64 only. Test the target distribution's PulseAudio/PipeWire Pulse compatibility and ALSA libraries. ALSA may emit its own diagnostics; zero-device/no-stderr acceptance must be verified on the target host before advertising that configuration.
+Copy `libLockyawVoiceCapture.so` to `Runtime/Plugins/Linux/x86_64`. Set its Unity PluginImporter to Linux Editor/Linux x86_64 only. Test capture on the target distribution with PulseAudio or PipeWire's PulseAudio compatibility layer. The ALSA fallback can print diagnostics when no input device is available.
 
 macOS, on an Apple build host with Xcode command-line tools and CMake:
 
@@ -50,4 +50,4 @@ cmake --build "$HOME/voice-capture-build" --config Release
 
 Copy `libLockyawVoiceCapture.dylib` to `Runtime/Plugins/macOS`. Set its Unity PluginImporter to macOS Editor/Standalone with matching CPU architectures. Configure the game's microphone usage description and signing/entitlements, then verify permission denial and capture in the signed player.
 
-The platform selector uses the Editor host, independent of the current player build target. Headless and unsupported platforms do not load capture. Windows players on Proton use the Windows binary. macOS/Linux binaries and hardware validation require the corresponding build/test hosts; a build recipe alone is not a passing platform result.
+The platform selector uses the Editor host, independent of the current player build target. Headless and unsupported platforms do not load capture. Windows players on Proton use the Windows binary.

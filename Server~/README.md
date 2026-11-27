@@ -8,4 +8,4 @@ Set `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_API_TOKEN` in the backend's se
 
 The response is `{ "iceServers": [...], "expiresAt": <Unix seconds> }`, accepted by `VoiceIceServerClient`. Refresh it five minutes before expiration and pass the new server list to `VoiceSession.SetIceServers`. Keep valid credentials during temporary outages and retry with bounded backoff.
 
-Deploy this helper with the application's authenticated route. Room authentication and endpoint hosting are application responsibilities; installing the Unity package does not deploy a server. Existing PunchStream deployments already use the same helper. When changing this file, update and test the deployed backend's copy as part of that release.
+Deploy the helper behind your application's authenticated route so only authorized room members can request TURN credentials.
