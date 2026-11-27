@@ -18,7 +18,7 @@ Windows, from PowerShell with Visual Studio C++ x64 build tools installed:
 ./build-windows.ps1
 ```
 
-The script puts the binary in `Runtime/Plugins/Windows/x86_64` and compiler intermediates under Documents/Codex by default. Override OutputDirectory and BuildDirectory when running CI.
+The script puts the binary in `Runtime/Plugins/Windows/x86_64` and compiler intermediates in the system temporary directory by default. Override OutputDirectory and BuildDirectory when running CI.
 
 Linux x64, on a Linux build host with CMake and a C++ compiler:
 

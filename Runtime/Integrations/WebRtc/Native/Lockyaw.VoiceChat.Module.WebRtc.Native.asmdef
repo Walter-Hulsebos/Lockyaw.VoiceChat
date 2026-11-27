@@ -1,0 +1,29 @@
+{
+  "name": "Lockyaw.VoiceChat.Module.WebRtc.Native",
+  "rootNamespace": "Lockyaw.VoiceChat",
+  "references": [
+    "Lockyaw.VoiceChat",
+    "Lockyaw.VoiceChat.Module.WebRtc",
+    "Lockyaw.VoiceChat.Core",
+    "Unity.WebRTC"
+  ],
+  "includePlatforms": [
+    "Editor",
+    "WindowsStandalone64",
+    "macOSStandalone",
+    "LinuxStandalone64",
+    "Android",
+    "iOS"
+  ],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "LOCKYAW_VOICE_WEBRTC"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.webrtc",
+      "expression": "3.0.0",
+      "define": "LOCKYAW_VOICE_WEBRTC"
+    }
+  ]
+}

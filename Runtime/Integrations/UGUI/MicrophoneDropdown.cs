@@ -19,6 +19,7 @@ namespace Lockyaw.VoiceChat.UGUI {
         private readonly MicrophoneDropdownOptions options = new();
         private float nextRefreshAt;
         private bool hasExplicitBinding;
+        private bool isWaitingForRefresh;
 
         private void Awake() {
             CacheReferences();
@@ -38,8 +39,16 @@ namespace Lockyaw.VoiceChat.UGUI {
         }
 
         private void Update() {
+            if (isWaitingForRefresh) {
+                isWaitingForRefresh = MicrophoneDevices.IsRefreshPending;
+                RefreshOptions();
+            }
             if (Time.unscaledTime < nextRefreshAt) { return; }
-            RefreshDevices();
+            nextRefreshAt = Time.unscaledTime + refreshInterval;
+            if (dropdown == null) { return; }
+            MicrophoneDevices.RequestRefresh();
+            isWaitingForRefresh = true;
+            RefreshOptions();
         }
 
         private void Reset() {
@@ -61,11 +70,15 @@ namespace Lockyaw.VoiceChat.UGUI {
         public void RefreshDevices() {
             nextRefreshAt = Time.unscaledTime + refreshInterval;
             if (dropdown == null) { return; }
-            ResolveMicrophone();
-
             MicrophoneDevices.Refresh();
+            RefreshOptions();
+        }
+
+        private void RefreshOptions() {
+            if (dropdown == null) { return; }
+            ResolveMicrophone();
             VoiceDeviceId requestedDevice = microphoneInput == null ? VoiceDeviceId.Default : microphoneInput.DeviceId;
-            bool haveOptionsChanged = options.Refresh(MicrophoneDevices.GetAvailableDevices(), requestedDevice);
+            bool haveOptionsChanged = options.Refresh(MicrophoneDevices.GetCachedDevices(out _), requestedDevice);
             dropdown.interactable = microphoneInput != null && (!microphoneInput.IsSpawned || microphoneInput.IsOwner);
             if (!haveOptionsChanged) { return; }
 

@@ -1,3 +1,5 @@
+using System;
+
 namespace Lockyaw.VoiceChat {
 
     public sealed class VoiceNetworkOptions {
@@ -8,6 +10,7 @@ namespace Lockyaw.VoiceChat {
         public ushort Port = 7778;
         public ushort SteamVirtualPort = 37;
         public int MaxPeers = 128;
+        public VoiceIceServer[] IceServers = Array.Empty<VoiceIceServer>();
 
     }
 

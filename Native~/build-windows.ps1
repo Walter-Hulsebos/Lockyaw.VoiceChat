@@ -1,6 +1,6 @@
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '../Runtime/Plugins/Windows/x86_64'),
-    [string]$BuildDirectory = (Join-Path $env:USERPROFILE 'Documents/Codex/VoiceCapture-Build')
+    [string]$BuildDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'LockyawVoiceCapture-Build')
 )
 $ErrorActionPreference = 'Stop'
 $visualStudioLocator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'

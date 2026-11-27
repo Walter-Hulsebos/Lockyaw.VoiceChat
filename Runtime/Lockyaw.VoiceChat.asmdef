@@ -16,6 +16,12 @@
   ],
   "autoReferenced": true,
   "defineConstraints": [],
-  "versionDefines": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.modules.animation",
+      "expression": "",
+      "define": "LOCKYAW_VOICECHAT_ANIMATION"
+    }
+  ],
   "noEngineReferences": false
 }

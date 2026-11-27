@@ -33,7 +33,7 @@ namespace Lockyaw.VoiceChat {
 
         private readonly IVoicePacketCarrier carrier;
         private readonly VoicePacketQueue submissions = new();
-        private readonly AutoResetEvent wake = new(false);
+        private readonly AutoResetEvent wake;
         private readonly Thread worker;
         private readonly object receiverSynchronization = new();
         private readonly object transmissionSynchronization = new();
@@ -47,24 +47,40 @@ namespace Lockyaw.VoiceChat {
         private bool disposeOnWorker;
         private bool resourcesDisposed;
         private bool hasUnsentPackets;
+        private bool isPumping;
         private volatile string failureReason = string.Empty;
         private long rejectedPackets;
 
-        public VoiceTransportService(ulong localPeerId, ulong authorityPeerId, ulong epoch, IVoicePacketCarrier carrier) {
+        public VoiceTransportService(ulong localPeerId, ulong authorityPeerId, ulong epoch, IVoicePacketCarrier carrier, bool useWorkerThread = true) {
             if (carrier == null) { throw new ArgumentNullException(nameof(carrier)); }
             if (epoch == 0) { throw new ArgumentOutOfRangeException(nameof(epoch)); }
             LocalPeerId = localPeerId;
             AuthorityPeerId = authorityPeerId;
             Epoch = epoch;
             this.carrier = carrier;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            useWorkerThread = false;
+#endif
+            if (useWorkerThread) { wake = new AutoResetEvent(false); }
             if (carrier is IVoicePacketArrivalNotifier notifier) {
                 notifier.SetArrivalCallback(Wake);
                 idleWaitMilliseconds = HOUSEKEEPING_MILLISECONDS;
             } else {
                 idleWaitMilliseconds = POLL_MILLISECONDS;
             }
+            if (!useWorkerThread) { return; }
             worker = new Thread(Service) { IsBackground = true, Name = "Lockyaw voice delivery", Priority = ThreadPriority.Highest };
             worker.Start();
+        }
+
+        public void Pump() {
+            if (worker != null || disposed || isPumping) { return; }
+            isPumping = true;
+            try { ServiceOnce(); }
+            finally {
+                isPumping = false;
+                if (disposed) { DisposeResources(); }
+            }
         }
 
         public void SetSendingEnabled(bool enabled) {
@@ -94,6 +110,7 @@ namespace Lockyaw.VoiceChat {
         public void RegisterReceiver(VoiceRouteId routeId, IVoicePacketReceiver receiver) {
             if (receiver == null) { throw new ArgumentNullException(nameof(receiver)); }
             lock (receiverSynchronization) {
+                if (receivers.TryGetValue(routeId, out IVoicePacketReceiver current) && ReferenceEquals(current, receiver)) { return; }
                 Dictionary<VoiceRouteId, IVoicePacketReceiver> next = new(receivers) { [routeId] = receiver };
                 Volatile.Write(ref receivers, next);
             }
@@ -101,6 +118,7 @@ namespace Lockyaw.VoiceChat {
 
         public void UnregisterReceiver(VoiceRouteId routeId) {
             lock (receiverSynchronization) {
+                if (!receivers.ContainsKey(routeId)) { return; }
                 Dictionary<VoiceRouteId, IVoicePacketReceiver> next = new(receivers);
                 next.Remove(routeId);
                 Volatile.Write(ref receivers, next);
@@ -119,12 +137,17 @@ namespace Lockyaw.VoiceChat {
             disposed = true;
             SetSendingEnabled(false);
             Wake();
+            if (worker == null) {
+                if (!isPumping) { DisposeResources(); }
+                return;
+            }
             if (Thread.CurrentThread == worker) { disposeOnWorker = true; return; }
             worker.Join();
             DisposeResources();
         }
 
         private void Wake() {
+            if (wake == null) { return; }
             try { wake.Set(); }
             catch (ObjectDisposedException) { }
         }
@@ -132,25 +155,28 @@ namespace Lockyaw.VoiceChat {
         private void Service() {
             try {
                 while (!disposed) {
-                    try {
-                        carrier.Service();
-                        hasUnsentPackets = false;
-                        for (int i = 0; !disposed && i < 128 && carrier.TryReceive(out ulong peerId, out VoicePacket packet); i++) {
-                            Process(peerId, packet);
-                        }
-                        for (int i = 0; !disposed && i < 128 && submissions.TryDequeue(out ulong peerId, out VoicePacket packet); i++) {
-                            if (LocalPeerId == AuthorityPeerId) { Process(peerId, packet); }
-                            else { Send(AuthorityPeerId, packet); }
-                        }
-                        // Carriers transmit while servicing, so flush packets queued in this pass instead of waiting for the next wake.
-                        if (!disposed && hasUnsentPackets) { carrier.Service(); }
-                    } catch (Exception exception) {
-                        failureReason = exception.GetType().Name + ": " + exception.Message;
-                    }
+                    ServiceOnce();
                     if (!disposed) { wake.WaitOne(idleWaitMilliseconds); }
                 }
             } finally {
                 if (disposeOnWorker) { DisposeResources(); }
+            }
+        }
+
+        private void ServiceOnce() {
+            try {
+                carrier.Service();
+                hasUnsentPackets = false;
+                for (int i = 0; !disposed && i < 128 && carrier.TryReceive(out ulong peerId, out VoicePacket packet); i++) {
+                    Process(peerId, packet);
+                }
+                for (int i = 0; !disposed && i < 128 && submissions.TryDequeue(out ulong peerId, out VoicePacket packet); i++) {
+                    if (LocalPeerId == AuthorityPeerId) { Process(peerId, packet); }
+                    else { Send(AuthorityPeerId, packet); }
+                }
+                if (!disposed && hasUnsentPackets) { carrier.Service(); }
+            } catch (Exception exception) {
+                failureReason = exception.GetType().Name + ": " + exception.Message;
             }
         }
 
@@ -165,7 +191,7 @@ namespace Lockyaw.VoiceChat {
                 catch (Exception exception) { failureReason = exception.GetType().Name + ": " + exception.Message; }
                 finally {
                     submissions.Clear();
-                    wake.Dispose();
+                    if (wake != null) { wake.Dispose(); }
                     resourcesDisposed = true;
                 }
             }

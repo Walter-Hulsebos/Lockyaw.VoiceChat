@@ -167,7 +167,7 @@ namespace Lockyaw.VoiceChat {
             bool enabled = isCaptureRequested && isActiveAndEnabled && IsSpawned && IsClient && IsOwner && session != null && session.isActiveAndEnabled && session.IsSendingEnabled && participant != null && participant.isActiveAndEnabled;
             ConversationMembership membership = participant == null ? new(ConversationMembership.EVERYONE, 0) : participant.Membership;
             bool muted = participant == null || participant.IsInputMuted || participant.IsDeafened;
-            processor.Configure(new(enabled, deviceId, isTransmissionHeld, muted, membership, OwnerClientId, session == null ? 1f : session.MicrophoneVolume));
+            processor.Configure(enabled, deviceId, isTransmissionHeld, muted, membership, OwnerClientId, session == null ? 1f : session.MicrophoneVolume);
         }
 
         internal void CacheReferences() {

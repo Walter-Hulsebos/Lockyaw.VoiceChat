@@ -5,7 +5,7 @@ namespace Lockyaw.VoiceChat {
 
     public static class VoicePacketCodec {
 
-        public const ushort PROTOCOL_VERSION = 2;
+        public const ushort PROTOCOL_VERSION = 3;
         public const int MINIMUM_HEADER_BYTES = FIXED_HEADER_BYTES + 4;
         public const int MAXIMUM_HEADER_BYTES = FIXED_HEADER_BYTES + MAXIMUM_ROUTE_BYTES + MAXIMUM_BROADCAST_BYTES;
         public const int MAXIMUM_PACKET_BYTES = MAXIMUM_HEADER_BYTES + VoiceFrame.MAXIMUM_PAYLOAD_BYTES;

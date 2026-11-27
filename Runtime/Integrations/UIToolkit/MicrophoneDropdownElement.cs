@@ -9,6 +9,7 @@ namespace Lockyaw.VoiceChat.UIToolkit {
         private readonly MicrophoneDropdownOptions options = new();
         private MicrophoneInput microphoneInput;
         private IVisualElementScheduledItem refreshSchedule;
+        private IVisualElementScheduledItem completionSchedule;
         private bool isRefreshing;
         private bool hasExplicitBinding;
 
@@ -27,10 +28,14 @@ namespace Lockyaw.VoiceChat.UIToolkit {
         }
 
         public void RefreshDevices() {
-            ResolveMicrophone();
             MicrophoneDevices.Refresh();
+            RefreshOptions();
+        }
+
+        private void RefreshOptions() {
+            ResolveMicrophone();
             VoiceDeviceId requestedDevice = microphoneInput == null ? VoiceDeviceId.Default : microphoneInput.DeviceId;
-            bool haveOptionsChanged = options.Refresh(MicrophoneDevices.GetAvailableDevices(), requestedDevice);
+            bool haveOptionsChanged = options.Refresh(MicrophoneDevices.GetCachedDevices(out _), requestedDevice);
             SetEnabled(microphoneInput != null && (!microphoneInput.IsSpawned || microphoneInput.IsOwner));
             if (!haveOptionsChanged) { return; }
 
@@ -46,19 +51,34 @@ namespace Lockyaw.VoiceChat.UIToolkit {
 
         private void HandleAttachedToPanel(AttachToPanelEvent e) {
             RefreshDevices();
-            refreshSchedule = schedule.Execute(RefreshDevices).Every(1000);
+            refreshSchedule = schedule.Execute(RequestScheduledRefresh).Every(1000);
+            completionSchedule = schedule.Execute(ObserveRefreshCompletion).Every(1);
+            completionSchedule.Pause();
         }
 
         private void HandleDetachedFromPanel(DetachFromPanelEvent e) {
-            if (refreshSchedule == null) { return; }
-            refreshSchedule.Pause();
+            if (refreshSchedule != null) { refreshSchedule.Pause(); }
+            if (completionSchedule != null) { completionSchedule.Pause(); }
             refreshSchedule = null;
+            completionSchedule = null;
         }
 
         private void HandleDeviceChanged(ChangeEvent<string> e) {
             if (isRefreshing || microphoneInput == null || !enabledInHierarchy || !options.TryGetDeviceId(index, out VoiceDeviceId deviceId)) { return; }
             microphoneInput.SetInputDevice(deviceId);
             RefreshDevices();
+        }
+
+        private void RequestScheduledRefresh() {
+            MicrophoneDevices.RequestRefresh();
+            RefreshOptions();
+            if (completionSchedule != null) { completionSchedule.Resume(); }
+        }
+
+        private void ObserveRefreshCompletion() {
+            bool isRefreshPending = MicrophoneDevices.IsRefreshPending;
+            RefreshOptions();
+            if (!isRefreshPending && completionSchedule != null) { completionSchedule.Pause(); }
         }
 
         private void ResolveMicrophone() {

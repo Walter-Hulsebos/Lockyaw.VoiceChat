@@ -17,8 +17,11 @@ namespace Lockyaw.VoiceChat {
         private const int TALK_SPURT_MARKED_FRAMES = 3;
         // Frames shorter than the device period would leave in bursts without lowering delay, so capture falls back to this length.
         private const int DEVICE_FALLBACK_FRAME_SAMPLES = (int)VoiceFrameLength.TenMilliseconds;
-        // Queued capture beyond this is stale after a stall; it is discarded instead of being sent late.
-        private const int STALE_BACKLOG_SAMPLES = 960;
+        private const int MAXIMUM_FRAMES_PER_PASS = 16;
+        private const int MAXIMUM_CAPTURE_BATCH_SAMPLES = 4800;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private const int STALE_BACKLOG_SAMPLES = 4800;
+#endif
 
         private readonly IVoiceCaptureSource capture;
         private readonly IVoiceCaptureSignal signal;
@@ -30,7 +33,7 @@ namespace Lockyaw.VoiceChat {
         private readonly float activationRelease;
         private readonly float reconnectInterval;
         private float[] frameSamples;
-        private float[] readSamples;
+        private readonly float[] readSamples = new float[MAXIMUM_CAPTURE_BATCH_SAMPLES];
         private VoiceCaptureControl control;
         private VoiceEncoderSession encoder;
         private VoiceDeviceId activeDevice;
@@ -60,7 +63,11 @@ namespace Lockyaw.VoiceChat {
         private bool wasTransmitting;
 
         internal VoiceCaptureProcessor(IVoiceFrameSink network, VoiceRouteId routeId, VoiceCodecConfiguration configuration, TransmissionMode transmissionMode, float activationThreshold, float activationRelease, float reconnectInterval, IVoiceCaptureSource capture = null) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            this.capture = capture == null ? new BrowserVoiceCapture() : capture;
+#else
             this.capture = capture == null ? new NativeVoiceCapture() : capture;
+#endif
             signal = this.capture as IVoiceCaptureSignal;
             this.network = network;
             this.routeId = routeId;
@@ -71,7 +78,6 @@ namespace Lockyaw.VoiceChat {
             this.reconnectInterval = reconnectInterval;
             frameLength = configuration.SamplesPerFrame;
             frameSamples = new float[frameLength];
-            readSamples = new float[frameLength];
         }
 
         public void Dispose() {
@@ -81,7 +87,8 @@ namespace Lockyaw.VoiceChat {
         }
 
         public bool WaitForWork(int timeoutMilliseconds) {
-            return signal != null && encoder != null && Volatile.Read(ref stopped) == 0 && signal.WaitForSamples(timeoutMilliseconds);
+            if (signal == null || encoder == null || Volatile.Read(ref stopped) != 0) { return false; }
+            return capture.QueuedSamples >= frameLength - sampleCount || signal.WaitForSamples(timeoutMilliseconds);
         }
 
         public void InterruptWait() {
@@ -109,8 +116,15 @@ namespace Lockyaw.VoiceChat {
                     if (signal != null) { signal.SetPreferredPeriod(Math.Min(configuration.SamplesPerFrame, DEVICE_FALLBACK_FRAME_SAMPLES)); }
                     VoiceCaptureState captureState = capture.Start(activeDevice);
                     Volatile.Write(ref state, (int)captureState);
+#if UNITY_WEBGL && !UNITY_EDITOR
+                    if (captureState == VoiceCaptureState.Opening) { captureStarted = true; }
+#endif
                     if (captureState != VoiceCaptureState.Running) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                        retryAt = currentTime + (captureState == VoiceCaptureState.Opening ? .05d : reconnectInterval);
+#else
                         retryAt = currentTime + reconnectInterval;
+#endif
                         PublishDiagnostics(currentTime);
                         return;
                     }
@@ -128,22 +142,33 @@ namespace Lockyaw.VoiceChat {
                     PublishDiagnostics(currentTime);
                     return;
                 }
+#if UNITY_WEBGL && !UNITY_EDITOR
                 DiscardStaleSamples();
+#endif
+                int maximumSamples = Math.Min(readSamples.Length, frameLength * MAXIMUM_FRAMES_PER_PASS - sampleCount);
+                int received = capture.Read(readSamples, maximumSamples);
+                long discontinuities = capture.DiscontinuityCount;
+                if (discontinuities != observedDiscontinuities) {
+                    observedDiscontinuities = discontinuities;
+                    encoder.Dispose();
+                    StartEncoder();
+                }
+
                 int processed = 0;
-                for (int pass = 0; pass < 16; pass++) {
-                    int received = capture.Read(readSamples, frameLength - sampleCount);
-                    if (capture.DiscontinuityCount != observedDiscontinuities) {
-                        observedDiscontinuities = capture.DiscontinuityCount;
-                        encoder.Dispose();
-                        StartEncoder();
+                if (received > 0) {
+                    long batchStartTicks = GetFirstSampleTicks(received);
+                    int offset = 0;
+                    while (offset < received) {
+                        int copied = Math.Min(frameLength - sampleCount, received - offset);
+                        Array.Copy(readSamples, offset, frameSamples, sampleCount, copied);
+                        sampleCount += copied;
+                        offset += copied;
+                        if (sampleCount != frameLength) { continue; }
+                        sampleCount = 0;
+                        long frameStartTicks = batchStartTicks + (long)(offset - frameLength) * Stopwatch.Frequency / VoiceEncoderSession.SAMPLE_RATE;
+                        ProcessFrame(current, currentTime, frameStartTicks);
+                        processed++;
                     }
-                    if (received == 0) { break; }
-                    Array.Copy(readSamples, 0, frameSamples, sampleCount, received);
-                    sampleCount += received;
-                    if (sampleCount != frameLength) { continue; }
-                    sampleCount = 0;
-                    ProcessFrame(current, currentTime, GetFirstSampleTicks());
-                    processed++;
                 }
                 maximumFramesPerPass = Math.Max(maximumFramesPerPass, processed);
                 PublishDiagnostics(currentTime);
@@ -155,6 +180,14 @@ namespace Lockyaw.VoiceChat {
                 retryAt = currentTime + reconnectInterval;
                 PublishDiagnostics(currentTime);
             }
+        }
+
+        internal void Configure(bool enabled, VoiceDeviceId deviceId, bool transmissionHeld, bool muted, ConversationMembership membership, ulong sourceClientId, float microphoneVolume) {
+            microphoneVolume = float.IsNaN(microphoneVolume) || float.IsInfinity(microphoneVolume) ? 0f : Math.Clamp(microphoneVolume, 0f, 4f);
+            VoiceCaptureControl current = Volatile.Read(ref control);
+            if (current != null && current.Enabled == enabled && current.DeviceId == deviceId && current.TransmissionHeld == transmissionHeld &&
+                current.Muted == muted && current.Membership == membership && current.SourceClientId == sourceClientId && current.MicrophoneVolume == microphoneVolume) { return; }
+            Configure(new VoiceCaptureControl(enabled, deviceId, transmissionHeld, muted, membership, sourceClientId, microphoneVolume));
         }
 
         internal void Configure(VoiceCaptureControl nextControl) {
@@ -181,7 +214,6 @@ namespace Lockyaw.VoiceChat {
             frameLength = SelectFrameLength();
             if (frameSamples.Length != frameLength) {
                 frameSamples = new float[frameLength];
-                readSamples = new float[frameLength];
             }
             encoder = new(frameLength == configuration.SamplesPerFrame ? configuration : new VoiceCodecConfiguration((VoiceFrameLength)frameLength, configuration.BitRate, configuration.Complexity, configuration.ExpectedPacketLossPercent, configuration.UseVariableBitRate, configuration.UseForwardErrorCorrection, configuration.UseDiscontinuousTransmission, configuration.Application));
             sampleCount = 0;
@@ -204,6 +236,7 @@ namespace Lockyaw.VoiceChat {
             return configured < DEVICE_FALLBACK_FRAME_SAMPLES && devicePeriod * 2 > configured * 3 ? DEVICE_FALLBACK_FRAME_SAMPLES : configured;
         }
 
+#if UNITY_WEBGL && !UNITY_EDITOR
         private void DiscardStaleSamples() {
             int queued = capture.QueuedSamples;
             if (queued <= Math.Max(STALE_BACKLOG_SAMPLES, frameLength * 2)) { return; }
@@ -216,10 +249,10 @@ namespace Lockyaw.VoiceChat {
             }
             sampleCount = 0;
         }
+#endif
 
-        // Estimated capture time of the frame's first sample: the frame and everything still queued behind it arrived before now.
-        private long GetFirstSampleTicks() {
-            long samplesBehind = (long)capture.QueuedSamples + frameLength;
+        private long GetFirstSampleTicks(int samplesRead) {
+            long samplesBehind = (long)capture.QueuedSamples + samplesRead;
             return Stopwatch.GetTimestamp() - samplesBehind * Stopwatch.Frequency / VoiceEncoderSession.SAMPLE_RATE;
         }
 

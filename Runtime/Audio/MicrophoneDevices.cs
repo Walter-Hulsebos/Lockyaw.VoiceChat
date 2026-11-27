@@ -5,6 +5,7 @@ using NoAutoStaticsCleanup = Unity.Scripting.LifecycleManagement.NoAutoStaticsCl
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Unity.Profiling;
 
 namespace Lockyaw.VoiceChat {
 
@@ -13,36 +14,44 @@ namespace Lockyaw.VoiceChat {
     #endif
     public static class MicrophoneDevices {
 
-        private static readonly object refreshLock = new();
+        public static VoiceCaptureState State => catalog.Current.State;
+        public static bool IsRefreshPending => catalog.IsRefreshing;
+        internal static bool HasRefreshed => catalog.Current.HasRefreshed;
 
-        public static VoiceCaptureState State { get; private set; } = VoiceCaptureState.Disabled;
-
-        private static IReadOnlyList<VoiceDeviceDescriptor> devices = Array.Empty<VoiceDeviceDescriptor>();
-        private static bool hasRefreshed;
+        private static readonly MicrophoneDeviceCatalog catalog = new(Enumerate);
+        private static readonly ProfilerMarker refreshMarker = new("Lockyaw.VoiceDevices.Refresh");
+        private static readonly ProfilerMarker enumerateMarker = new("Lockyaw.VoiceDevices.Enumerate");
+        private static readonly ProfilerMarker loadLibraryMarker = new("Lockyaw.VoiceDevices.LoadLibrary");
+        private static readonly ProfilerMarker createContextMarker = new("Lockyaw.VoiceDevices.CreateContext");
+        private static readonly ProfilerMarker getDevicesMarker = new("Lockyaw.VoiceDevices.GetDevices");
+        private static readonly ProfilerMarker destroyContextMarker = new("Lockyaw.VoiceDevices.DestroyContext");
 
         public static bool Refresh() {
-            lock (refreshLock) {
-                VoiceCaptureState previousState = State;
-                IReadOnlyList<VoiceDeviceDescriptor> refreshedDevices = Enumerate(out VoiceCaptureState refreshedState);
-                State = refreshedState;
-                bool changed = !hasRefreshed || State != previousState || !HasSameDevices(refreshedDevices);
-                hasRefreshed = true;
-                if (changed) { devices = refreshedDevices; }
-                return changed;
-            }
+            using ProfilerMarker.AutoScope refreshScope = refreshMarker.Auto();
+            return catalog.Refresh(NativeCapturePlatform.LibraryPath);
         }
 
-        public static IReadOnlyList<VoiceDeviceDescriptor> GetAvailableDevices() {
-            if (!hasRefreshed) { Refresh(); }
-            return devices;
+        public static bool RequestRefresh() {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return Refresh();
+#else
+            return catalog.RequestRefresh(NativeCapturePlatform.LibraryPath);
+#endif
         }
 
         internal static void ResetCache() {
-            lock (refreshLock) {
-                devices = Array.Empty<VoiceDeviceDescriptor>();
-                State = VoiceCaptureState.Disabled;
-                hasRefreshed = false;
-            }
+            catalog.Reset();
+        }
+
+        public static IReadOnlyList<VoiceDeviceDescriptor> GetAvailableDevices() {
+            if (!catalog.Current.HasRefreshed) { Refresh(); }
+            return catalog.Current.Devices;
+        }
+
+        public static IReadOnlyList<VoiceDeviceDescriptor> GetCachedDevices(out VoiceCaptureState state) {
+            MicrophoneDeviceCatalog.Snapshot snapshot = catalog.Current;
+            state = snapshot.State;
+            return snapshot.Devices;
         }
 
         internal static string ReadUtf8(byte[] bytes) {
@@ -50,14 +59,25 @@ namespace Lockyaw.VoiceChat {
             return Encoding.UTF8.GetString(bytes, 0, length < 0 ? bytes.Length : length);
         }
 
-        private static IReadOnlyList<VoiceDeviceDescriptor> Enumerate(out VoiceCaptureState state) {
+        private static IReadOnlyList<VoiceDeviceDescriptor> Enumerate(string libraryPath, out VoiceCaptureState state) {
+            using ProfilerMarker.AutoScope enumerateScope = enumerateMarker.Auto();
+#if UNITY_WEBGL && !UNITY_EDITOR
+            bool supported = BrowserVoiceAudio.IsSupported;
+            state = supported ? BrowserVoiceAudio.CaptureState : VoiceCaptureState.BackendUnavailable;
+            return supported ? new[] { new VoiceDeviceDescriptor(VoiceDeviceId.Default, "Browser microphone", true) } : Array.Empty<VoiceDeviceDescriptor>();
+#else
             state = VoiceCaptureState.BackendUnavailable;
-            if (!NativeCaptureLibrary.TryLoad(NativeCapturePlatform.LibraryPath, out NativeCaptureLibrary library)) { return Array.Empty<VoiceDeviceDescriptor>(); }
+            NativeCaptureLibrary library;
+            bool loaded;
+            using (loadLibraryMarker.Auto()) { loaded = NativeCaptureLibrary.TryLoad(libraryPath, out library); }
+            if (!loaded) { return Array.Empty<VoiceDeviceDescriptor>(); }
             using (library) {
-                state = (VoiceCaptureState)library.Create(out IntPtr context);
+                IntPtr context;
+                using (createContextMarker.Auto()) { state = (VoiceCaptureState)library.Create(out context); }
                 if (context == IntPtr.Zero) { return Array.Empty<VoiceDeviceDescriptor>(); }
                 try {
-                    state = (VoiceCaptureState)library.Refresh(context, out int count);
+                    int count;
+                    using (getDevicesMarker.Auto()) { state = (VoiceCaptureState)library.Refresh(context, out count); }
                     if (count == 0) { return Array.Empty<VoiceDeviceDescriptor>(); }
                     List<VoiceDeviceDescriptor> available = new(Math.Min(count, 256));
                     byte[] identity = new byte[512];
@@ -70,19 +90,10 @@ namespace Lockyaw.VoiceChat {
                     return available.AsReadOnly();
                 }
                 finally {
-                    library.Destroy(context);
+                    using (destroyContextMarker.Auto()) { library.Destroy(context); }
                 }
             }
-        }
-
-        private static bool HasSameDevices(IReadOnlyList<VoiceDeviceDescriptor> refreshedDevices) {
-            if (devices.Count != refreshedDevices.Count) { return false; }
-            for (int i = 0; i < devices.Count; i++) {
-                VoiceDeviceDescriptor previousDevice = devices[i];
-                VoiceDeviceDescriptor currentDevice = refreshedDevices[i];
-                if (previousDevice.Id != currentDevice.Id || previousDevice.DisplayName != currentDevice.DisplayName || previousDevice.IsDefault != currentDevice.IsDefault) { return false; }
-            }
-            return true;
+#endif
         }
 
     }

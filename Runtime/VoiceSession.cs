@@ -17,8 +17,9 @@ namespace Lockyaw.VoiceChat {
         [SerializeField] private string listenAddress = "0.0.0.0";
         [SerializeField] private string advertisedAddress = "";
         [SerializeField, Range(1, 65535)] private int voicePort = 7778;
-        [SerializeField, InspectorName("Steam Voice Channel"), Range(1, 65535)] private int steamVirtualPort = 37;
+        [SerializeField, Range(1, 65535)] private int steamVirtualPort = 37;
         [SerializeField, Range(1, 128)] private int maxPeers = 128;
+        [SerializeField] private VoiceIceServer[] iceServers = Array.Empty<VoiceIceServer>();
 
         [Header("Local Audio")]
         [SerializeField] private bool sendingEnabled = true;
@@ -43,6 +44,12 @@ namespace Lockyaw.VoiceChat {
                 for (int i = 0; i < outputs.Length; i++) { outputs[i].ReceivePacket(packet); }
             }
 
+            internal bool Matches(List<VoicePlaybackOutput> candidates) {
+                if (outputs.Length != candidates.Count) { return false; }
+                for (int i = 0; i < outputs.Length; i++) { if (!ReferenceEquals(outputs[i], candidates[i])) { return false; } }
+                return true;
+            }
+
         }
 
         public readonly Signal<bool> OnSendingEnabled = new();
@@ -56,8 +63,8 @@ namespace Lockyaw.VoiceChat {
         public NetworkManager NetworkManager => networkManager;
         public VoiceDeliveryMode DeliveryMode => deliveryMode;
         public VoiceTransportCapability TransportCapability => networkSession == null ? VoiceTransportCapability.FrameDriven : networkSession.Capability;
-        public VoiceTransportState TransportState => !SupportsThreadedAudio ? VoiceTransportState.Unavailable : networkSession == null ? VoiceTransportState.Stopped : networkSession.State;
-        public string TransportFailure => !SupportsThreadedAudio ? "This platform requires a browser voice backend." : networkSession == null ? "" : networkSession.FailureReason;
+        public VoiceTransportState TransportState => networkSession == null ? VoiceTransportState.Stopped : networkSession.State;
+        public string TransportFailure => networkSession == null ? "" : networkSession.FailureReason;
         internal VoiceProcessingWorker ProcessingWorker => processingWorker;
         // Device capture runs on its own worker so the microphone signal can wake it directly.
         internal VoiceProcessingWorker CaptureWorker => captureWorker;
@@ -67,15 +74,19 @@ namespace Lockyaw.VoiceChat {
         private readonly List<VoiceParticipant> participants = new(16);
         private readonly HashSet<ulong> activeParticipantOwners = new();
         private readonly List<VoiceRouteSnapshot> routes = new(32);
+        private readonly List<VoicePlaybackOutput> broadcastOutputs = new(8);
         private readonly List<VoiceRouteRecipient> recipients = new(32);
         private readonly List<AreaMicrophone> voiceCaptures = new(8);
         private readonly HashSet<VoiceRouteId> registeredReceivers = new();
         private readonly HashSet<VoiceRouteId> currentReceivers = new();
         private readonly List<VoiceRouteId> removedReceivers = new();
+        private BroadcastReceiver broadcastReceiver;
+        private int routeCount;
         private VoiceProcessingWorker processingWorker;
         private VoiceProcessingWorker captureWorker;
         private VoicePlaybackEngine playbackEngine;
         private VoiceNetworkSession networkSession;
+        private VoiceIceServer[] runtimeIceServers;
         private float nextDevicesRefreshAt;
         private float nextRoutesRefreshAt;
         private bool observedSendingEnabled = true;
@@ -83,11 +94,6 @@ namespace Lockyaw.VoiceChat {
         private float observedMicrophoneVolume = 1f;
         private bool observedOverrideInputDevice;
         private VoiceDeviceId observedInputDevice;
-#if UNITY_WEBGL && !UNITY_EDITOR
-        private static bool SupportsThreadedAudio => false;
-#else
-        private static bool SupportsThreadedAudio => true;
-#endif
         private bool isStopping;
         private ulong observedEpoch;
         private IReadOnlyList<VoiceDeviceDescriptor> observedDevices;
@@ -134,9 +140,16 @@ namespace Lockyaw.VoiceChat {
                 nextRoutesRefreshAt = Time.unscaledTime + .025f;
             }
             if (Time.unscaledTime >= nextDevicesRefreshAt && networkManager.IsClient) {
-                RefreshDevices();
+                if (MicrophoneDevices.HasRefreshed) { MicrophoneDevices.RequestRefresh(); }
+                else { RefreshDevices(); }
                 nextDevicesRefreshAt = Time.unscaledTime + 2f;
             }
+            if (networkManager.IsClient) { ObserveDevices(); }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            captureWorker.Pump();
+            networkSession.Pump();
+            processingWorker.Pump();
+#endif
         }
 
         private void Reset() {
@@ -167,6 +180,9 @@ namespace Lockyaw.VoiceChat {
         }
 
         public void SetSendingEnabled(bool isEnabled) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (!isEnabled) { BrowserVoiceAudio.StopMicrophone(); }
+#endif
             if (sendingEnabled == isEnabled) { return; }
             sendingEnabled = isEnabled;
             SynchronizeSettings();
@@ -198,12 +214,17 @@ namespace Lockyaw.VoiceChat {
 
         public void RefreshDevices() {
             MicrophoneDevices.Refresh();
-            IReadOnlyList<VoiceDeviceDescriptor> devices = MicrophoneDevices.GetAvailableDevices();
-            VoiceCaptureState state = MicrophoneDevices.State;
-            if (ReferenceEquals(observedDevices, devices) && observedDevicesState == state) { return; }
-            observedDevices = devices;
-            observedDevicesState = state;
-            OnDevicesChanged.Dispatch();
+            ObserveDevices();
+        }
+
+        public void SetIceServers(VoiceIceServer[] servers) {
+            runtimeIceServers = VoiceIceServer.Copy(servers);
+            if (networkSession != null) { networkSession.SetIceServers(runtimeIceServers); }
+        }
+
+        public void ResetIceServers() {
+            runtimeIceServers = null;
+            if (networkSession != null) { networkSession.SetIceServers(iceServers); }
         }
 
         public void ConfigureConnection(VoiceNetworkOptions options) {
@@ -215,6 +236,7 @@ namespace Lockyaw.VoiceChat {
             voicePort = Math.Max(1, (int)options.Port);
             steamVirtualPort = Math.Max(1, (int)options.SteamVirtualPort);
             maxPeers = Mathf.Clamp(options.MaxPeers, 1, 128);
+            iceServers = VoiceIceServer.Copy(options.IceServers);
         }
 
         internal void RefreshParticipant(VoiceParticipant participant) {
@@ -243,8 +265,17 @@ namespace Lockyaw.VoiceChat {
 
         public IReadOnlyList<VoiceDeviceDescriptor> GetAvailableDevices() => MicrophoneDevices.GetAvailableDevices();
 
+        private void ObserveDevices() {
+            if (!MicrophoneDevices.HasRefreshed) { return; }
+            IReadOnlyList<VoiceDeviceDescriptor> devices = MicrophoneDevices.GetCachedDevices(out VoiceCaptureState state);
+            if (ReferenceEquals(observedDevices, devices) && observedDevicesState == state) { return; }
+            observedDevices = devices;
+            observedDevicesState = state;
+            OnDevicesChanged.Dispatch();
+        }
+
         private void EnsureRuntime() {
-            if (!SupportsThreadedAudio || isStopping || !isActiveAndEnabled || networkManager == null || !networkManager.IsListening) { return; }
+            if (isStopping || !isActiveAndEnabled || networkManager == null || !networkManager.IsListening) { return; }
             if (processingWorker == null) {
                 playbackEngine = new(maximumReorderDelayMilliseconds, maxConcealedFrames);
                 playbackEngine.SetReceivingEnabled(receivingEnabled);
@@ -260,7 +291,8 @@ namespace Lockyaw.VoiceChat {
                 AdvertisedAddress = advertisedAddress,
                 Port = (ushort)voicePort,
                 SteamVirtualPort = (ushort)steamVirtualPort,
-                MaxPeers = maxPeers
+                MaxPeers = maxPeers,
+                IceServers = runtimeIceServers == null ? iceServers : runtimeIceServers
             };
             networkSession = new(networkManager, options);
             networkSession.SetSendingEnabled(sendingEnabled);
@@ -271,6 +303,9 @@ namespace Lockyaw.VoiceChat {
         private void StopRuntime() {
             if (isStopping) { return; }
             isStopping = true;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            BrowserVoiceAudio.StopMicrophone();
+#endif
             if (playbackEngine != null) { playbackEngine.SetReceivingEnabled(false); }
             if (captureWorker != null) { captureWorker.Dispose(); }
             if (processingWorker != null) { processingWorker.Dispose(); }
@@ -282,6 +317,12 @@ namespace Lockyaw.VoiceChat {
             observedEpoch = 0;
             registeredReceivers.Clear();
             currentReceivers.Clear();
+            routes.Clear();
+            recipients.Clear();
+            participants.Clear();
+            voiceCaptures.Clear();
+            broadcastOutputs.Clear();
+            broadcastReceiver = null;
             isStopping = false;
         }
 
@@ -336,13 +377,17 @@ namespace Lockyaw.VoiceChat {
                 RefreshParticipant(participant);
             }
             if (BroadcastRouter.TryGet(networkManager, out BroadcastRouter router)) {
-                List<VoicePlaybackOutput> outputs = new();
+                broadcastOutputs.Clear();
                 IReadOnlyList<ChannelSpeaker> speakers = ChannelSpeaker.ActiveSpeakers;
                 for (int i = 0; i < speakers.Count; i++) {
                     ChannelSpeaker speaker = speakers[i];
-                    if (speaker != null && speaker.IsSpawned && speaker.NetworkManager == networkManager && speaker.PlaybackOutput != null) { outputs.Add(speaker.PlaybackOutput); }
+                    if (speaker != null && speaker.IsSpawned && speaker.NetworkManager == networkManager && speaker.PlaybackOutput != null) { broadcastOutputs.Add(speaker.PlaybackOutput); }
                 }
-                RegisterReceiver(VoiceRouteId.Broadcast(router.NetworkObjectId), new BroadcastReceiver(outputs.ToArray()));
+                if (broadcastReceiver == null || !broadcastReceiver.Matches(broadcastOutputs)) { broadcastReceiver = new BroadcastReceiver(broadcastOutputs.ToArray()); }
+                RegisterReceiver(VoiceRouteId.Broadcast(router.NetworkObjectId), broadcastReceiver);
+            } else {
+                broadcastOutputs.Clear();
+                broadcastReceiver = null;
             }
             removedReceivers.Clear();
             foreach (VoiceRouteId receiver in registeredReceivers) {
@@ -353,7 +398,7 @@ namespace Lockyaw.VoiceChat {
                 registeredReceivers.Remove(removedReceivers[i]);
             }
             if (!networkSession.IsAuthority) { return; }
-            routes.Clear();
+            routeCount = 0;
             for (int i = 0; i < participants.Count; i++) { AddParticipantRoute(participants[i], router); }
             IReadOnlyList<AreaMicrophone> microphones = AreaMicrophone.ActiveMicrophones;
             for (int i = 0; i < microphones.Count; i++) {
@@ -365,9 +410,10 @@ namespace Lockyaw.VoiceChat {
                     AddBroadcastRecipients(router, route);
                 }
                 bool enabled = microphone.isActiveAndEnabled && microphone.IsOpen && microphone.CapturesWorldAudio && VoiceParticipant.IsClientSendingEnabled(networkManager, microphone.CaptureClientId);
-                routes.Add(new(VoiceRouteId.World(microphone.NetworkObjectId), microphone.CaptureClientId, new(ConversationMembership.EVERYONE, 0), enabled, microphone.MaximumFramesPerSecond, recipients.ToArray()));
+                AddRoute(VoiceRouteId.World(microphone.NetworkObjectId), microphone.CaptureClientId, new(ConversationMembership.EVERYONE, 0), enabled, microphone.MaximumFramesPerSecond);
             }
-            networkSession.PublishRoutes(routes.ToArray());
+            if (routeCount < routes.Count) { routes.RemoveRange(routeCount, routes.Count - routeCount); }
+            networkSession.PublishRoutes(routes);
         }
 
         private void AddParticipantRoute(VoiceParticipant participant, BroadcastRouter router) {
@@ -387,7 +433,15 @@ namespace Lockyaw.VoiceChat {
                 }
             }
             bool enabled = participant.IsSendingEnabled && !participant.IsInputMuted && !participant.IsDeafened;
-            routes.Add(new(VoiceRouteId.Participant(participant.NetworkObjectId), participant.OwnerClientId, participant.Membership, enabled, participant.MaximumFramesPerSecond, recipients.ToArray()));
+            AddRoute(VoiceRouteId.Participant(participant.NetworkObjectId), participant.OwnerClientId, participant.Membership, enabled, participant.MaximumFramesPerSecond);
+        }
+
+        private void AddRoute(VoiceRouteId routeId, ulong sourcePeerId, ConversationMembership membership, bool enabled, int maximumFramesPerSecond) {
+            if (routeCount < routes.Count && routes[routeCount].Matches(routeId, sourcePeerId, membership, enabled, maximumFramesPerSecond, recipients)) { routeCount++; return; }
+            VoiceRouteSnapshot snapshot = new(routeId, sourcePeerId, membership, enabled, maximumFramesPerSecond, recipients);
+            if (routeCount < routes.Count) { routes[routeCount] = snapshot; }
+            else { routes.Add(snapshot); }
+            routeCount++;
         }
 
         private void AddBroadcastRecipients(BroadcastRouter router, BroadcastRoute route) {

@@ -1,0 +1,13 @@
+{
+  "name": "Lockyaw.VoiceChat.Module.WebRtc",
+  "rootNamespace": "Lockyaw.VoiceChat",
+  "references": [
+    "Lockyaw.VoiceChat",
+    "Lockyaw.VoiceChat.Core",
+    "Unity.Netcode.Runtime",
+    "Unity.Collections"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [],
+  "autoReferenced": true
+}

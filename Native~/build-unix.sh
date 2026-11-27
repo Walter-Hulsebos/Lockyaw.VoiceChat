@@ -32,7 +32,7 @@ case "$(uname -s)" in
         exit 1
         ;;
 esac
-build_directory="${1:-$HOME/Documents/Codex/VoiceCapture-Build/$platform_name}"
+build_directory="${1:-${TMPDIR:-/tmp}/LockyawVoiceCapture-Build/$platform_name}"
 output_directory="${2:-$package_directory/Runtime/Plugins/$platform_name}"
 cmake -S "$native_directory" -B "$build_directory" -DCMAKE_BUILD_TYPE=Release "${platform_arguments[@]}"
 cmake --build "$build_directory" --config Release

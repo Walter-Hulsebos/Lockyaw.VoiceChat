@@ -206,6 +206,7 @@ namespace Lockyaw.VoiceChat {
 
         private static Transform FindPlaybackParent(Component owner) {
             if (!(owner is SpeakerOutput)) { return owner.transform; }
+#if LOCKYAW_VOICECHAT_ANIMATION
             Animator[] animators = owner.GetComponentsInChildren<Animator>(true);
             for (int i = 0; i < animators.Length; i++) {
                 Animator animator = animators[i];
@@ -213,6 +214,7 @@ namespace Lockyaw.VoiceChat {
                 Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
                 if (head != null) { return head; }
             }
+#endif
             return owner.transform;
         }
 

@@ -28,7 +28,9 @@ namespace Lockyaw.VoiceChat {
         private const string CONTROL_MESSAGE = "Lockyaw.Voice.Control.1";
         private const byte REQUEST_BINDING = 1;
         private const byte PROVIDE_BINDING = 2;
+        private const byte REJECT_PROTOCOL = 3;
         private const int CONTROL_HEADER_BYTES = 32;
+        private const int BINDING_TIMEOUT_SECONDS = 30;
         private readonly NetworkManager networkManager;
         private readonly VoiceNetworkOptions options;
         private readonly Dictionary<VoiceRouteId, IVoicePacketReceiver> receivers = new();
@@ -45,6 +47,7 @@ namespace Lockyaw.VoiceChat {
         private VoiceDeliveryMode deliveryMode;
         private ulong authorityPeerId;
         private long nextBindingRequestAt;
+        private long bindingDeadline;
         private string failureReason = string.Empty;
         private bool sendingEnabled = true;
         private bool started;
@@ -60,22 +63,19 @@ namespace Lockyaw.VoiceChat {
                 AdvertisedAddress = selectedOptions.AdvertisedAddress,
                 Port = selectedOptions.Port,
                 SteamVirtualPort = selectedOptions.SteamVirtualPort,
-                MaxPeers = Math.Max(1, Math.Min(selectedOptions.MaxPeers, 4096))
+                MaxPeers = Math.Max(1, Math.Min(selectedOptions.MaxPeers, 4096)),
+                IceServers = VoiceIceServer.Copy(selectedOptions.IceServers)
             };
             VoiceNetworkSerialization.Initialize();
         }
 
         public void Start() {
             if (started || disposed) { return; }
-#if UNITY_WEBGL && !UNITY_EDITOR
-            SetUnavailable("Voice requires a browser audio and delivery backend on this platform.");
-#else
             started = true;
             state = VoiceTransportState.Connecting;
             networkManager.OnConnectionEvent += HandleConnectionChanged;
             networkManager.OnSessionOwnerPromoted += HandleSessionOwnerChanged;
             Pump();
-#endif
         }
 
         public void Pump() {
@@ -87,14 +87,14 @@ namespace Lockyaw.VoiceChat {
                 authorityPeerId = networkManager.DistributedAuthorityMode ? networkManager.CurrentSessionOwner : NetworkManager.ServerClientId;
                 if (IsAuthority) { StartAuthority(); }
             }
-            if (gameCarrier != null) { gameCarrier.Pump(); }
             if (independentCarrier != null) { independentCarrier.PumpMainThread(); }
-            if (service == null && !IsAuthority && state != VoiceTransportState.Unavailable && Stopwatch.GetTimestamp() >= nextBindingRequestAt) {
-                nextBindingRequestAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
-                controlBuffer[0] = REQUEST_BINDING;
-                BinaryPrimitives.WriteUInt16LittleEndian(controlBuffer.AsSpan(1), VoicePacketCodec.PROTOCOL_VERSION);
-                SendControl(authorityPeerId, 3);
-            }
+            if (service != null) { service.Pump(); }
+            if (gameCarrier != null) { gameCarrier.Pump(); }
+            if (service == null && !IsAuthority && state != VoiceTransportState.Unavailable) { RequestBinding(); }
+        }
+
+        public void SetIceServers(VoiceIceServer[] servers) {
+            options.IceServers = VoiceIceServer.Copy(servers);
         }
 
         public void SetSendingEnabled(bool enabled) {
@@ -103,13 +103,22 @@ namespace Lockyaw.VoiceChat {
             if (currentService != null) { currentService.SetSendingEnabled(enabled); }
         }
 
-        public void PublishRoutes(VoiceRouteSnapshot[] snapshots) {
-            routes = snapshots == null ? Array.Empty<VoiceRouteSnapshot>() : (VoiceRouteSnapshot[])snapshots.Clone();
+        public void PublishRoutes(VoiceRouteSnapshot[] snapshots) => PublishRoutes((IReadOnlyList<VoiceRouteSnapshot>)snapshots);
+
+        internal void PublishRoutes(IReadOnlyList<VoiceRouteSnapshot> snapshots) {
+            int count = snapshots == null ? 0 : snapshots.Count;
+            bool unchanged = routes.Length == count;
+            for (int i = 0; unchanged && i < count; i++) { unchanged = ReferenceEquals(routes[i], snapshots[i]); }
+            if (unchanged) { return; }
+            VoiceRouteSnapshot[] next = count == 0 ? Array.Empty<VoiceRouteSnapshot>() : new VoiceRouteSnapshot[count];
+            for (int i = 0; i < count; i++) { next[i] = snapshots[i]; }
+            routes = next;
             if (service != null) { service.PublishRoutes(routes); }
         }
 
         public void RegisterReceiver(VoiceRouteId routeId, IVoicePacketReceiver receiver) {
             if (receiver == null) { throw new ArgumentNullException(nameof(receiver)); }
+            if (receivers.TryGetValue(routeId, out IVoicePacketReceiver current) && ReferenceEquals(current, receiver)) { return; }
             receivers[routeId] = receiver;
             if (service != null) { service.RegisterReceiver(routeId, receiver); }
         }
@@ -138,6 +147,19 @@ namespace Lockyaw.VoiceChat {
             state = VoiceTransportState.Stopped;
         }
 
+        internal VoiceDeliveryMode ResolveAuthorityDeliveryMode() {
+            if (options.DeliveryMode != VoiceDeliveryMode.Automatic) { return options.DeliveryMode; }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return VoiceDeliveryMode.WebRtcIndependent;
+#else
+            if (CanUseDirectDatagrams()) { return VoiceDeliveryMode.DirectDatagram; }
+            if (VoiceCarrierProviders.TryGet(VoiceDeliveryMode.RelayIndependent, networkManager, out _)) { return VoiceDeliveryMode.RelayIndependent; }
+            if (VoiceCarrierProviders.TryGet(VoiceDeliveryMode.SteamIndependent, networkManager, out _)) { return VoiceDeliveryMode.SteamIndependent; }
+            if (VoiceCarrierProviders.TryGet(VoiceDeliveryMode.WebSocketIndependent, networkManager, out _)) { return VoiceDeliveryMode.WebSocketIndependent; }
+            return VoiceDeliveryMode.GameTransport;
+#endif
+        }
+
         private void HandleConnectionChanged(NetworkManager sender, ConnectionEventData e) {
             if (e.EventType != ConnectionEvent.ClientDisconnected && e.EventType != ConnectionEvent.PeerDisconnected) { return; }
             if (datagramCarrier != null) { datagramCarrier.RemovePeer(e.ClientId); }
@@ -157,6 +179,7 @@ namespace Lockyaw.VoiceChat {
             authorityPeerId = sessionOwner;
             state = VoiceTransportState.Connecting;
             nextBindingRequestAt = 0;
+            bindingDeadline = 0;
             if (IsAuthority) { StartAuthority(); }
         }
 
@@ -166,7 +189,13 @@ namespace Lockyaw.VoiceChat {
             reader.ReadBytesSafe(ref receiveBuffer, length);
             ReadOnlySpan<byte> data = receiveBuffer.AsSpan(0, length);
             if (BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(1)) != VoicePacketCodec.PROTOCOL_VERSION) {
-                if (senderClientId == authorityPeerId) { SetUnavailable("The voice protocol version does not match the host."); }
+                if (!IsAuthority && senderClientId == authorityPeerId) {
+                    SetUnavailable("The voice protocol version does not match the host.");
+                } else if (IsAuthority && data[0] == REQUEST_BINDING && length == 3 && IsConnectedPeer(senderClientId)) {
+                    controlBuffer[0] = REJECT_PROTOCOL;
+                    BinaryPrimitives.WriteUInt16LittleEndian(controlBuffer.AsSpan(1), VoicePacketCodec.PROTOCOL_VERSION);
+                    SendControl(senderClientId, 3);
+                }
                 return;
             }
             if (data[0] == REQUEST_BINDING && IsAuthority && service != null && length == 3) {
@@ -189,12 +218,16 @@ namespace Lockyaw.VoiceChat {
                 SetUnavailable("The host selected a different voice delivery mode.");
                 return;
             }
+            if (!IsSupportedOnPlatform(mode)) {
+                SetUnavailable("Browser voice requires a WebRTC room.");
+                return;
+            }
             StopService();
             deliveryMode = mode;
             string address = Encoding.UTF8.GetString(receiveBuffer, CONTROL_HEADER_BYTES, addressLength);
             try {
                 if (mode == VoiceDeliveryMode.DirectDatagram) {
-                    if (!CanUseDirectDatagrams()) { SetUnavailable("Independent UDP requires a direct, unencrypted UnityTransport game connection."); return; }
+                    if (!CanUseDirectDatagrams(address)) { SetUnavailable("Independent UDP voice needs a direct connection or an advertised voice address."); return; }
                     if (address.Length == 0) { address = ((UnityTransport)networkManager.NetworkConfig.NetworkTransport).ConnectionData.Address; }
                     IPAddress remoteAddress = ResolveAddress(address);
                     string listenAddress = remoteAddress.AddressFamily == AddressFamily.InterNetworkV6 ? "::" : "0.0.0.0";
@@ -221,18 +254,32 @@ namespace Lockyaw.VoiceChat {
             }
         }
 
-        private void StartAuthority() {
-            deliveryMode = options.DeliveryMode;
-            if (deliveryMode == VoiceDeliveryMode.Automatic) {
-                deliveryMode = CanUseDirectDatagrams() ? VoiceDeliveryMode.DirectDatagram : VoiceDeliveryMode.GameTransport;
-                if (deliveryMode == VoiceDeliveryMode.GameTransport && VoiceCarrierProviders.TryGet(VoiceDeliveryMode.Automatic, networkManager, out IVoiceCarrierProvider selectedProvider)) {
-                    deliveryMode = selectedProvider.Mode;
-                }
+        private void RequestBinding() {
+            long now = Stopwatch.GetTimestamp();
+            if (bindingDeadline == 0) { bindingDeadline = now + Stopwatch.Frequency * BINDING_TIMEOUT_SECONDS; }
+            if (now >= bindingDeadline) {
+                SetUnavailable("The host did not answer the voice binding request. Check that the builds use the same voice protocol and the host voice transport is available.");
+                return;
             }
+            if (now < nextBindingRequestAt) { return; }
+            nextBindingRequestAt = now + Stopwatch.Frequency;
+            controlBuffer[0] = REQUEST_BINDING;
+            BinaryPrimitives.WriteUInt16LittleEndian(controlBuffer.AsSpan(1), VoicePacketCodec.PROTOCOL_VERSION);
+            SendControl(authorityPeerId, 3);
+        }
+
+        private void StartAuthority() {
+            deliveryMode = ResolveAuthorityDeliveryMode();
+            if (!IsSupportedOnPlatform(deliveryMode)) {
+                SetUnavailable("Browser voice requires a WebRTC room.");
+                return;
+            }
+
             try {
                 ulong epoch = CreateEpoch();
                 if (deliveryMode == VoiceDeliveryMode.DirectDatagram) {
-                    if (!CanUseDirectDatagrams()) { SetUnavailable("Independent UDP requires a direct, unencrypted UnityTransport game connection."); return; }
+                    string address = options.DeliveryMode == VoiceDeliveryMode.DirectDatagram ? options.AdvertisedAddress : null;
+                    if (!CanUseDirectDatagrams(address)) { SetUnavailable("Independent UDP voice needs a direct connection or an advertised voice address."); return; }
                     datagramCarrier = new UdpVoicePacketCarrier(networkManager.LocalClientId, authorityPeerId, epoch, options.ListenAddress, options.Port, options.MaxPeers);
                     StartService(epoch, datagramCarrier);
                 } else if (deliveryMode == VoiceDeliveryMode.GameTransport) {
@@ -242,7 +289,7 @@ namespace Lockyaw.VoiceChat {
                     independentCarrier = provider.Create(new VoiceCarrierConfiguration(networkManager, options, authorityPeerId, epoch, string.Empty, 0));
                     StartService(epoch, independentCarrier);
                 } else {
-                    SetUnavailable("The independent voice delivery provider is unavailable. GameTransport supports the configured game connection.");
+                    SetUnavailable($"The {deliveryMode} voice provider is unavailable.");
                 }
             } catch (Exception exception) {
                 StopService();
@@ -251,7 +298,7 @@ namespace Lockyaw.VoiceChat {
         }
 
         private void StartService(ulong epoch, IVoicePacketCarrier carrier) {
-            VoiceTransportService nextService = new(networkManager.LocalClientId, authorityPeerId, epoch, carrier);
+            VoiceTransportService nextService = new(networkManager.LocalClientId, authorityPeerId, epoch, carrier, useWorkerThread: deliveryMode != VoiceDeliveryMode.WebRtcIndependent);
             nextService.SetSendingEnabled(Volatile.Read(ref sendingEnabled));
             nextService.PublishRoutes(routes);
             foreach (KeyValuePair<VoiceRouteId, IVoicePacketReceiver> receiver in receivers) { nextService.RegisterReceiver(receiver.Key, receiver.Value); }
@@ -319,10 +366,23 @@ namespace Lockyaw.VoiceChat {
             failureReason = reason;
         }
 
-        private bool CanUseDirectDatagrams() {
-            return networkManager.NetworkConfig.NetworkTransport is UnityTransport transport &&
+        private static bool IsSupportedOnPlatform(VoiceDeliveryMode mode) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return mode == VoiceDeliveryMode.WebRtcIndependent;
+#else
+            return true;
+#endif
+        }
+
+        private bool CanUseDirectDatagrams(string advertisedAddress = null) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return false;
+#else
+            return !string.IsNullOrWhiteSpace(advertisedAddress) ||
+                   networkManager.NetworkConfig.NetworkTransport is UnityTransport transport &&
                    transport.Protocol == UnityTransport.ProtocolType.UnityTransport && !transport.UseWebSockets && !transport.UseEncryption &&
                    !networkManager.CMBServiceConnection;
+#endif
         }
 
         private bool IsConnectedPeer(ulong peerId) {
